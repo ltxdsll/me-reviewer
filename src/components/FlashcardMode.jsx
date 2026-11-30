@@ -364,7 +364,22 @@ export default function FlashcardMode({ questions: initialQuestions, onExit }) {
             </div>
           </div>
         )}
-        {isRevealed && <Explanation text={currentCard.explanation} />}
+        {isRevealed && <Explanation text={currentCard.explanation} source={currentCard.explanation_source} />}
+        {isRevealed && currentCard.choices?.some((c) => c.note && c.key !== currentCard.correct_key) && (
+          <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+            <div className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">Why not the others</div>
+            <ul className="space-y-2">
+              {currentCard.choices
+                .filter((c) => c.note && c.key !== currentCard.correct_key)
+                .map((c) => (
+                  <li key={c.key} className="text-sm text-slate-700 dark:text-slate-200">
+                    <span className="font-bold line-through decoration-red-400/70">{c.text}</span>
+                    <span className="text-slate-500 dark:text-slate-400"> — {c.note}</span>
+                  </li>
+                ))}
+            </ul>
+          </div>
+        )}
       </div>
 
       {/* Sticky Bottom Controls */}

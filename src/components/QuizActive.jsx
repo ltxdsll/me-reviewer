@@ -82,6 +82,7 @@ export default function QuizActive({ questions: initialQuestions, onComplete }) 
       ...prev,
       {
         question: currentQ,
+        userKey: choice ? choice.key : null,
         userAnswer: isDontKnow ? "I didn't know the answer" : choice ? choice.text : null,
         isCorrect,
         isTimeout,
@@ -178,7 +179,7 @@ export default function QuizActive({ questions: initialQuestions, onComplete }) 
       <div className="flex items-center justify-between bg-white dark:bg-slate-900 p-4 rounded-xl shadow-sm border border-slate-200 dark:border-slate-800 mb-6 shrink-0">
         <div className="flex items-center space-x-2.5">
           <span className="px-3 py-1 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 rounded-md font-bold text-sm">
-            Item {results.length + 1} / {initialQuestions.length}
+            Item {Math.min(results.length + (hasAnswered ? 0 : 1), initialQuestions.length)} / {initialQuestions.length}
           </span>
           <span className="font-semibold text-blue-700 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/30 px-3 py-1 rounded-md text-sm">
             {currentQ.subject || currentQ.topic}
@@ -246,7 +247,9 @@ export default function QuizActive({ questions: initialQuestions, onComplete }) 
                 btnStyle =
                   'border-red-500 bg-red-50 dark:bg-red-900/20 text-red-800 dark:text-red-400 font-bold';
               } else {
-                btnStyle = 'border-slate-100 dark:border-slate-800 opacity-50';
+                btnStyle = choice.note
+                  ? 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                  : 'border-slate-100 dark:border-slate-800 opacity-50';
               }
             }
 
@@ -264,7 +267,14 @@ export default function QuizActive({ questions: initialQuestions, onComplete }) 
                     {idx + 1}
                   </kbd>
                 </div>
-                <div className="pt-0.5">{choice.text}</div>
+                <div className="pt-0.5">
+                  <div>{choice.text}</div>
+                  {hasAnswered && choice.note && (
+                    <div className={`mt-1.5 text-xs md:text-sm font-normal leading-snug ${isActuallyCorrect ? 'text-emerald-700 dark:text-emerald-300' : 'text-slate-600 dark:text-slate-300'}`}>
+                      {choice.note}
+                    </div>
+                  )}
+                </div>
                 {hasAnswered && isActuallyCorrect && (
                   <CheckCircle className="w-5 h-5 text-emerald-600 dark:text-emerald-400 ml-auto shrink-0" />
                 )}
@@ -276,7 +286,7 @@ export default function QuizActive({ questions: initialQuestions, onComplete }) 
           })}
         </div>
 
-        {hasAnswered && <Explanation text={currentQ.explanation} className="mb-4" />}
+        {hasAnswered && <Explanation text={currentQ.explanation} source={currentQ.explanation_source} className="mb-4" />}
 
         {!hasAnswered && (
           <div className="text-center mt-6">

@@ -9,6 +9,7 @@ const REPORT_REASONS = [
   { value: 'bad_choices', label: 'Problem with the choices', hint: 'duplicate, missing, or none is correct' },
   { value: 'missing_info', label: 'Missing given values or figure' },
   { value: 'duplicate', label: 'Duplicate question' },
+  { value: 'bad_explanation', label: 'Explanation is wrong or unclear', needsExplanation: true },
   { value: 'other', label: 'Other' },
 ];
 
@@ -99,7 +100,9 @@ export default function ReportDialog({ question, onClose: onCloseProp }) {
             </div>
 
             <div className="space-y-2" role="radiogroup">
-              {REPORT_REASONS.map((r, i) => (
+              {REPORT_REASONS.filter(
+                (r) => !r.needsExplanation || question?.explanation || question?.choices?.some((c) => c.note)
+              ).map((r, i) => (
                 <label
                   key={r.value}
                   className={`flex items-start gap-3 p-3 rounded-xl border-2 cursor-pointer transition text-sm ${

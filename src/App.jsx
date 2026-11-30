@@ -262,6 +262,7 @@ export default function App() {
       const choice = question.choices.find(c => c.key === key);
       return {
         question,
+        userKey: choice ? choice.key : null,
         userAnswer: choice ? choice.text : null,
         isCorrect: !!choice && choice.key === question.correct_key,
         isTimeout: false,

@@ -16,7 +16,12 @@ export function shuffle(items) {
 export function formatQuestion(q) {
   const correctKey = String(q.correct_answer ?? '').trim().toUpperCase();
   const choices = shuffle(
-    ['A', 'B', 'C', 'D'].map((key) => ({ key, text: q[`option_${key.toLowerCase()}`] }))
+    ['A', 'B', 'C', 'D'].map((key) => ({
+      key,
+      text: q[`option_${key.toLowerCase()}`],
+      // Short note on why this choice is right/wrong (questions.choice_notes), if written.
+      note: q.choice_notes && typeof q.choice_notes === 'object' ? q.choice_notes[key] || null : null,
+    }))
   );
   const correct = choices.find((c) => c.key === correctKey);
   return {

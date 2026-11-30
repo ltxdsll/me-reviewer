@@ -68,6 +68,18 @@ function SaveBanner({ status, onRetry }) {
   return null;
 }
 
+// The note for the specific wrong choice the user picked, if one was written.
+function WhyWrong({ res }) {
+  const picked = res.userKey && res.question.choices?.find((c) => c.key === res.userKey);
+  if (!picked?.note || picked.key === res.question.correct_key) return null;
+  return (
+    <div className="mt-3 p-3 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-500/30 text-sm text-slate-700 dark:text-slate-200">
+      <span className="font-bold text-red-700 dark:text-red-400">Why “{picked.text}” is wrong: </span>
+      {picked.note}
+    </div>
+  );
+}
+
 export default function QuizResults({ results, score, saveStatus, onRetrySave, onBack, mock = null }) {
   const percentage = Math.round((score / results.length) * 100);
   const missed = results.filter(r => !r.isCorrect);
@@ -100,7 +112,8 @@ export default function QuizResults({ results, score, saveStatus, onRetrySave, o
                 <div className="flex items-center gap-2 text-red-600 dark:text-red-400"><XCircle className="w-4 h-4"/> <span className="line-through opacity-80">You answered: {res.userAnswer || (mock ? 'No answer' : 'Skipped/Timeout')}</span></div>
                 <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400 font-bold"><CheckCircle className="w-4 h-4"/> <span>Correct: {res.question.correct_text}</span></div>
               </div>
-              <Explanation text={res.question.explanation} className="mt-3" />
+              <WhyWrong res={res} />
+              <Explanation text={res.question.explanation} source={res.question.explanation_source} className="mt-3" />
             </div>
           ))}
         </div>
