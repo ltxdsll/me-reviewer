@@ -1,6 +1,24 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { supabase } from './supabaseClient';
-import { LogOut, Moon, Sun, Menu, X, Eye, EyeOff } from 'lucide-react';
+import { LogOut, Moon, Sun, Menu, X, Eye, EyeOff, CloudOff, RefreshCw } from 'lucide-react';
+import { formatQuestion, shuffle } from './lib/questions';
+import { flushPending, getPending, queueSession } from './lib/quizSync';
+
+const SUBJECTS = ['PIPE', 'MDSP', 'MESL'];
+
+function normalizeStats(raw) {
+  const s = { totalQuizzes: 0, totalQuestions: 0, correctAnswers: 0, totalTimeSpent: 0, history: {}, ...(raw || {}) };
+  s.history = s.history || {};
+  s.subjects = s.subjects || {};
+  SUBJECTS.forEach(subj => {
+    if (!s.subjects[subj]) s.subjects[subj] = { correct: 0, total: 0, types: {}, topics: {} };
+  });
+  Object.values(s.subjects).forEach(subj => {
+    if (!subj.types) subj.types = {};
+    if (!subj.topics) subj.topics = {};
+  });
+  return s;
+}
 
 import Dashboard from './components/Dashboard';
 import Analytics from './components/Analytics';
@@ -36,6 +54,31 @@ export default function App() {
 
   const [filterData, setFilterData] = useState([]);
 
+  // 'idle' | 'saving' | 'saved' | 'pending' (could not reach the server yet)
+  const [saveStatus, setSaveStatus] = useState('idle');
+  const [pendingCount, setPendingCount] = useState(0);
+
+  const syncPending = useCallback(async (userId) => {
+    if (!userId || getPending(userId).length === 0) {
+      setPendingCount(0);
+      return;
+    }
+    setSaveStatus('saving');
+    const { stats: serverStats, remaining } = await flushPending(userId);
+    if (serverStats) setStats(normalizeStats(serverStats));
+    setPendingCount(remaining);
+    setSaveStatus(remaining ? 'pending' : 'saved');
+  }, []);
+
+  // Retry unsynced quizzes as soon as the device is back online.
+  const userId = session?.user?.id;
+  useEffect(() => {
+    if (!userId) return;
+    const onOnline = () => syncPending(userId);
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [userId, syncPending]);
+
   useEffect(() => {
     if (localStorage.getItem('theme') === 'dark') {
       setIsDarkMode(true);
@@ -57,6 +100,7 @@ export default function App() {
         setNeedsProfile(false);
         await loadUserStats(session.user.id);
         fetchFilters();
+        syncPending(session.user.id);
       }
     }
     setAuthLoading(false);
@@ -76,26 +120,8 @@ export default function App() {
 
   const loadUserStats = async (userId) => {
     try {
-      const { data } = await supabase.from('user_stats').select('stats_data').eq('user_id', userId).single();
-      if (data && data.stats_data) {
-        const s = data.stats_data;
-        if (!s.subjects) s.subjects = {};
-        ['PIPE', 'MDSP', 'MESL'].forEach(subj => {
-          if (!s.subjects[subj]) s.subjects[subj] = { correct: 0, total: 0, types: {}, topics: {} };
-          if (!s.subjects[subj].types) s.subjects[subj].types = {};
-          if (!s.subjects[subj].topics) s.subjects[subj].topics = {};
-        });
-        setStats(s);
-      } else {
-        setStats({
-          totalQuizzes: 0, totalQuestions: 0, correctAnswers: 0, totalTimeSpent: 0, history: {}, 
-          subjects: { 
-            'PIPE': { correct: 0, total: 0, types: {}, topics: {} }, 
-            'MDSP': { correct: 0, total: 0, types: {}, topics: {} }, 
-            'MESL': { correct: 0, total: 0, types: {}, topics: {} } 
-          }
-        });
-      }
+      const { data } = await supabase.from('user_stats').select('stats_data').eq('user_id', userId).maybeSingle();
+      setStats(normalizeStats(data?.stats_data));
     } catch (err) {
       console.error("Error fetching stats:", err);
     }
@@ -143,12 +169,7 @@ export default function App() {
     if (error) throw error;
     if (!data || data.length === 0) return null;
 
-    return data.map(q => {
-      const correctMap = { 'A': q.option_a, 'B': q.option_b, 'C': q.option_c, 'D': q.option_d };
-      const correctText = correctMap[String(q.correct_answer).toUpperCase()] || q.option_a;
-      const options = [q.option_a, q.option_b, q.option_c, q.option_d].sort(() => Math.random() - 0.5);
-      return { ...q, choices: options, correct_text: correctText };
-    });
+    return data.map(formatQuestion);
   };
 
   const startQuiz = async (selectedSubject, selectedSets, selectedTypes, limit) => {
@@ -179,72 +200,51 @@ export default function App() {
       const { data: historyData, error: historyError } = await supabase.from('study_history').select('details').eq('user_id', session.user.id).order('created_at', { ascending: false }).limit(30);
       if (historyError) throw historyError;
 
-      const missedTexts = new Set();
-      historyData?.forEach(session => {
-        session.details?.forEach(item => {
-          if (!item.isCorrect && item.subject === selectedSubject) missedTexts.add(item.q);
+      const missedIds = new Set();
+      historyData?.forEach(entry => {
+        entry.details?.forEach(item => {
+          if (!item.isCorrect && item.subject === selectedSubject && item.qid != null) missedIds.add(item.qid);
         });
       });
 
-      const missedArray = Array.from(missedTexts);
+      const missedArray = Array.from(missedIds);
       if (missedArray.length === 0) return alert(`Great job! You have no recently missed questions for ${selectedSubject}.`);
 
-      const { data, error } = await supabase.from('questions').select('*').eq('subject', selectedSubject).in('question_text', missedArray.slice(0, 100));
+      const { data, error } = await supabase.from('questions').select('*').eq('subject', selectedSubject).in('id', missedArray.slice(0, 300));
       if (error) throw error;
-      if (!data || data.length === 0) return alert(`Could not sync missed questions for ${selectedSubject}.`);
+      if (!data || data.length === 0) return alert(`Could not load missed questions for ${selectedSubject}.`);
 
-      const randomized = data.sort(() => Math.random() - 0.5).slice(0, limit).map(q => {
-        const correctMap = { 'A': q.option_a, 'B': q.option_b, 'C': q.option_c, 'D': q.option_d };
-        const correctText = correctMap[String(q.correct_answer).toUpperCase()] || q.option_a;
-        let options = [q.option_a, q.option_b, q.option_c, q.option_d].sort(() => Math.random() - 0.5);
-        return { ...q, choices: options, correct_text: correctText };
-      });
-
-      setQuestions(randomized);
+      setQuestions(shuffle(data).slice(0, limit).map(formatQuestion));
       setView('quiz');
     } catch (error) { alert("Error generating weakness mode: " + error.message); }
   };
 
+  // Stats are now computed on the server (record_quiz_session), together with the
+  // history entry, in one transaction. The quiz is queued on this device first so it
+  // survives a failed request, a closed tab, or a dead phone signal.
   const handleQuizComplete = async (finalResults, finalScore) => {
-    const totalTimeForQuiz = finalResults.reduce((acc, curr) => acc + curr.timeSpent, 0);
-    const newStats = { ...stats };
-    
-    newStats.totalQuizzes += 1;
-    newStats.totalQuestions += finalResults.length;
-    newStats.correctAnswers += finalScore;
-    newStats.totalTimeSpent += totalTimeForQuiz;
-
-    const today = new Date().toISOString().split('T')[0];
-    newStats.history[today] = (newStats.history[today] || 0) + finalResults.length;
-
-    finalResults.forEach(res => {
-      const subj = res.question.subject || 'Mixed';
-      const qType = res.question.question_type || 'Uncategorized';
-      const topic = res.question.topic || 'General';
-
-      if (!newStats.subjects[subj]) newStats.subjects[subj] = { correct: 0, total: 0, types: {}, topics: {} };
-      newStats.subjects[subj].total += 1;
-      if (res.isCorrect) newStats.subjects[subj].correct += 1;
-      if (!newStats.subjects[subj].types[qType]) newStats.subjects[subj].types[qType] = { correct: 0, total: 0 };
-      newStats.subjects[subj].types[qType].total += 1;
-      if (res.isCorrect) newStats.subjects[subj].types[qType].correct += 1;
-      if (!newStats.subjects[subj].topics[topic]) newStats.subjects[subj].topics[topic] = { correct: 0, total: 0 };
-      newStats.subjects[subj].topics[topic].total += 1;
-      if (res.isCorrect) newStats.subjects[subj].topics[topic].correct += 1;
+    const userId = session.user.id;
+    queueSession(userId, {
+      p_session_id: crypto.randomUUID(),
+      p_score: finalScore,
+      p_total: finalResults.length,
+      p_time_spent: Math.round(finalResults.reduce((acc, r) => acc + (r.timeSpent || 0), 0)),
+      p_details: finalResults.map(r => ({
+        qid: r.question.id,
+        q: r.question.question_text,
+        userAnswer: r.userAnswer,
+        correctText: r.question.correct_text,
+        isCorrect: r.isCorrect,
+        subject: r.question.subject,
+        type: r.question.question_type,
+        topic: r.question.topic,
+      })),
     });
 
-    setStats(newStats);
-    await supabase.from('user_stats').upsert({ user_id: session.user.id, stats_data: newStats });
-
-    const historyDetails = finalResults.map(r => ({
-      q: r.question.question_text, userAnswer: r.userAnswer, correctText: r.question.correct_text,
-      isCorrect: r.isCorrect, subject: r.question.subject
-    }));
-
-    await supabase.from('study_history').insert({ user_id: session.user.id, score: finalScore, total: finalResults.length, details: historyDetails });
     setQuizResults(finalResults);
     setQuizScore(finalScore);
     setView('results');
+    await syncPending(userId);
   };
 
   if (authLoading) return <div className="min-h-screen flex items-center justify-center bg-slate-50"><div className="animate-spin h-12 w-12 border-b-2 border-blue-600 rounded-full"></div></div>;
@@ -331,7 +331,18 @@ export default function App() {
       <div className="flex-1 flex flex-col h-screen overflow-hidden relative">
         <div className="h-16 flex items-center justify-between px-6 md:px-10 shrink-0">
           <button onClick={() => setIsSidebarOpen(true)} className="p-2 -ml-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800 transition flex items-center gap-2 font-bold"><Menu className="w-7 h-7" /></button>
-          <button onClick={toggleTheme} className="p-2 rounded-full bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-700 transition ml-auto">
+          {pendingCount > 0 && (
+            <button
+              onClick={() => syncPending(session.user.id)}
+              disabled={saveStatus === 'saving'}
+              className="ml-auto mr-3 flex items-center gap-2 text-xs font-bold px-3 py-1.5 rounded-full bg-amber-50 dark:bg-amber-900/20 text-amber-700 dark:text-amber-400 border border-amber-300 dark:border-amber-500/30 hover:bg-amber-100 dark:hover:bg-amber-900/40 transition disabled:opacity-60"
+              title="These quizzes are saved on this device and will upload automatically"
+            >
+              {saveStatus === 'saving' ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <CloudOff className="w-3.5 h-3.5" />}
+              {pendingCount} quiz{pendingCount > 1 ? 'zes' : ''} not synced · Retry
+            </button>
+          )}
+          <button onClick={toggleTheme} className={`p-2 rounded-full bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-700 transition ${pendingCount > 0 ? '' : 'ml-auto'}`}>
             {isDarkMode ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
           </button>
         </div>
@@ -354,7 +365,15 @@ export default function App() {
           
           {view === 'quiz' && questions.length > 0 && <QuizActive questions={questions} onComplete={handleQuizComplete} />}
           {view === 'flashcards' && questions.length > 0 && <FlashcardMode questions={questions} onExit={() => setView('dashboard')} />}
-          {view === 'results' && <QuizResults results={quizResults} score={quizScore} onBack={() => setView('dashboard')} />}
+          {view === 'results' && (
+            <QuizResults
+              results={quizResults}
+              score={quizScore}
+              saveStatus={saveStatus}
+              onRetrySave={() => syncPending(session.user.id)}
+              onBack={() => setView('dashboard')}
+            />
+          )}
         </div>
       </div>
     </div>

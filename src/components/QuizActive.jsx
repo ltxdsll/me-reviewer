@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react';
-import { supabase } from '../supabaseClient';
+import React, { useState, useEffect, useRef } from 'react';
+import { saveBookmark } from '../lib/questions';
+import ReportDialog from './ReportDialog';
 import {
   Clock,
   CheckCircle,
@@ -27,11 +28,13 @@ export default function QuizActive({ questions: initialQuestions, onComplete }) 
   const [results, setResults] = useState([]);
   const [score, setScore] = useState(0);
   const [hasAnswered, setHasAnswered] = useState(false);
-  const [selectedOpt, setSelectedOpt] = useState(null);
+  const [selectedKey, setSelectedKey] = useState(null);
 
   const [isBookmarked, setIsBookmarked] = useState(false);
   const [isReported, setIsReported] = useState(false);
+  const [isReportOpen, setIsReportOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const pausedRemainingMsRef = useRef(null);
 
   const currentQ = questionsList[currentIndex];
 
@@ -39,13 +42,13 @@ export default function QuizActive({ questions: initialQuestions, onComplete }) 
     setEndTime(Date.now() + TIME_PER_QUESTION_SEC * 1000);
     setTimeLeft(TIME_PER_QUESTION_SEC);
     setHasAnswered(false);
-    setSelectedOpt(null);
+    setSelectedKey(null);
     setIsBookmarked(false);
     setIsReported(false);
   }, [currentIndex]);
 
   useEffect(() => {
-    if (hasAnswered || !endTime || isSubmitting) return;
+    if (hasAnswered || !endTime || isSubmitting || isReportOpen) return;
 
     const updateTimer = () => {
       const now = Date.now();
@@ -60,24 +63,25 @@ export default function QuizActive({ questions: initialQuestions, onComplete }) 
     updateTimer();
     const timerId = setInterval(updateTimer, 1000);
     return () => clearInterval(timerId);
-  }, [endTime, hasAnswered, isSubmitting]);
+  }, [endTime, hasAnswered, isSubmitting, isReportOpen]);
 
-  const handleAnswer = (choiceText, isTimeout = false, isDontKnow = false) => {
-    if (hasAnswered || isSubmitting) return;
+  // `choice` is { key: 'A'..'D', text } or null (timeout / "I don't know").
+  const handleAnswer = (choice, isTimeout = false, isDontKnow = false) => {
+    if (hasAnswered || isSubmitting || isReportOpen) return;
     setHasAnswered(true);
+    setSelectedKey(choice ? choice.key : null);
 
-    if (isDontKnow) setSelectedOpt("I didn't know the answer");
-    else setSelectedOpt(choiceText);
-
-    const timeSpent = TIME_PER_QUESTION_SEC - timeLeft;
-    const isCorrect = !isTimeout && !isDontKnow && choiceText === currentQ.correct_text;
+    // Measured from the clock, not from React state, so timeouts record the full time.
+    const remainingSec = endTime ? Math.max(0, (endTime - Date.now()) / 1000) : 0;
+    const timeSpent = Math.min(TIME_PER_QUESTION_SEC, Math.max(0, Math.round(TIME_PER_QUESTION_SEC - remainingSec)));
+    const isCorrect = !isTimeout && !isDontKnow && !!choice && choice.key === currentQ.correct_key;
 
     if (isCorrect) setScore((prev) => prev + 1);
     setResults((prev) => [
       ...prev,
       {
         question: currentQ,
-        userAnswer: isDontKnow ? "I didn't know the answer" : choiceText,
+        userAnswer: isDontKnow ? "I didn't know the answer" : choice ? choice.text : null,
         isCorrect,
         isTimeout,
         timeSpent,
@@ -87,13 +91,13 @@ export default function QuizActive({ questions: initialQuestions, onComplete }) 
   };
 
   const handleSkip = () => {
-    if (hasAnswered || isSubmitting) return;
+    if (hasAnswered || isSubmitting || isReportOpen) return;
     setQuestionsList((prev) => [...prev, currentQ]);
     setCurrentIndex((prev) => prev + 1);
   };
 
   const nextQuestion = () => {
-    if (isSubmitting) return;
+    if (isSubmitting || isReportOpen) return;
 
     if (currentIndex + 1 < questionsList.length) {
       setCurrentIndex((prev) => prev + 1);
@@ -105,7 +109,7 @@ export default function QuizActive({ questions: initialQuestions, onComplete }) 
 
   useEffect(() => {
     const handleKeyDown = (e) => {
-      if (isSubmitting) return;
+      if (isSubmitting || isReportOpen) return;
 
       if (e.code === 'Space') {
         e.preventDefault();
@@ -115,42 +119,40 @@ export default function QuizActive({ questions: initialQuestions, onComplete }) 
       }
 
       if (!hasAnswered) {
-        if (e.key === '1' && currentQ.choices[0]) handleAnswer(currentQ.choices[0]);
-        if (e.key === '2' && currentQ.choices[1]) handleAnswer(currentQ.choices[1]);
-        if (e.key === '3' && currentQ.choices[2]) handleAnswer(currentQ.choices[2]);
-        if (e.key === '4' && currentQ.choices[3]) handleAnswer(currentQ.choices[3]);
+        const idx = ['1', '2', '3', '4'].indexOf(e.key);
+        if (idx !== -1 && currentQ.choices[idx]) handleAnswer(currentQ.choices[idx]);
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [hasAnswered, currentQ, currentIndex, questionsList, results, score, isSubmitting]);
+  }, [hasAnswered, currentQ, currentIndex, questionsList, results, score, isSubmitting, isReportOpen, endTime]);
 
   const handleBookmark = async () => {
     if (isBookmarked || isSubmitting) return;
     setIsBookmarked(true);
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session) return;
-    await supabase.from('saved_items').insert({
-      user_id: session.user.id,
-      question_text: currentQ.question_text,
-      correct_text: currentQ.correct_text,
-      subject: currentQ.subject
-    });
+    try {
+      await saveBookmark(currentQ);
+    } catch (err) {
+      setIsBookmarked(false);
+      alert("Couldn't save this question: " + (err?.message || 'please try again.'));
+    }
   };
 
-  const handleReport = async () => {
+  // Opening the report pop-up pauses the countdown; closing it resumes where it left off.
+  const openReport = () => {
     if (isReported || isSubmitting) return;
-    if (!window.confirm('Report this question as erroneous?')) return;
+    pausedRemainingMsRef.current = endTime ? Math.max(0, endTime - Date.now()) : null;
+    setIsReportOpen(true);
+  };
 
-    setIsReported(true);
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session) return;
-    await supabase.from('reported_questions').insert({
-      user_id: session.user.id,
-      question_text: currentQ.question_text
-    });
-    alert('Question reported successfully. Thank you!');
+  const closeReport = (reported) => {
+    setIsReportOpen(false);
+    if (reported) setIsReported(true);
+    if (!hasAnswered && pausedRemainingMsRef.current != null) {
+      setEndTime(Date.now() + pausedRemainingMsRef.current);
+    }
+    pausedRemainingMsRef.current = null;
   };
 
   const progressPercent = (results.length / initialQuestions.length) * 100;
@@ -195,7 +197,7 @@ export default function QuizActive({ questions: initialQuestions, onComplete }) 
           <div className="flex items-center justify-end gap-1.5 -mt-2 -mr-2 mb-2">
             <button
               type="button"
-              onClick={handleReport}
+              onClick={openReport}
               disabled={isReported || isSubmitting}
               className={`p-1.5 rounded-lg transition ${
                 isReported
@@ -229,8 +231,8 @@ export default function QuizActive({ questions: initialQuestions, onComplete }) 
         {/* Answer Choices */}
         <div className="space-y-3 mb-8">
           {currentQ.choices.map((choice, idx) => {
-            const isSelected = selectedOpt === choice;
-            const isActuallyCorrect = choice === currentQ.correct_text;
+            const isSelected = selectedKey === choice.key;
+            const isActuallyCorrect = choice.key === currentQ.correct_key;
 
             let btnStyle =
               'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:border-blue-300 dark:hover:border-blue-500 font-medium';
@@ -249,7 +251,7 @@ export default function QuizActive({ questions: initialQuestions, onComplete }) 
 
             return (
               <button
-                key={idx}
+                key={choice.key}
                 type="button"
                 disabled={hasAnswered || isSubmitting}
                 onClick={() => handleAnswer(choice)}
@@ -261,7 +263,7 @@ export default function QuizActive({ questions: initialQuestions, onComplete }) 
                     {idx + 1}
                   </kbd>
                 </div>
-                <div className="pt-0.5">{choice}</div>
+                <div className="pt-0.5">{choice.text}</div>
                 {hasAnswered && isActuallyCorrect && (
                   <CheckCircle className="w-5 h-5 text-emerald-600 dark:text-emerald-400 ml-auto shrink-0" />
                 )}
@@ -324,6 +326,8 @@ export default function QuizActive({ questions: initialQuestions, onComplete }) 
           </button>
         )}
       </div>
+
+      {isReportOpen && <ReportDialog question={currentQ} onClose={closeReport} />}
     </div>
   );
 }

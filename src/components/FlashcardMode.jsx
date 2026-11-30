@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { supabase } from '../supabaseClient';
+import { saveBookmark, shuffle } from '../lib/questions';
+import ReportDialog from './ReportDialog';
 import {
   RotateCcw,
   CheckCircle,
@@ -26,6 +27,7 @@ export default function FlashcardMode({ questions: initialQuestions, onExit }) {
 
   const [isBookmarked, setIsBookmarked] = useState(false);
   const [isReported, setIsReported] = useState(false);
+  const [isReportOpen, setIsReportOpen] = useState(false);
 
   // Optional Auto-Flash Pace: 0 = Manual (default), 5 = 5s, 10 = 10s
   const [autoPace, setAutoPace] = useState(0);
@@ -78,8 +80,7 @@ export default function FlashcardMode({ questions: initialQuestions, onExit }) {
   };
 
   const handleRestartDeck = () => {
-    const reshuffled = [...initialQuestions]
-      .sort(() => Math.random() - 0.5)
+    const reshuffled = shuffle(initialQuestions)
       .map((q, idx) => ({ ...q, _uid: `${q.id || idx}-${Math.random()}`, _repeats: 0 }));
     setDeck(reshuffled);
     setMasteredCount(0);
@@ -94,6 +95,7 @@ export default function FlashcardMode({ questions: initialQuestions, onExit }) {
       setAutoProgress(0);
       return;
     }
+    if (isReportOpen) return; // paused while the report pop-up is open
 
     const durationMs = autoPace * 1000;
     const startTime = Date.now();
@@ -117,12 +119,12 @@ export default function FlashcardMode({ questions: initialQuestions, onExit }) {
     }, 50);
 
     return () => clearInterval(interval);
-  }, [autoPace, isRevealed, currentCard?._uid, isFinished]);
+  }, [autoPace, isRevealed, currentCard?._uid, isFinished, isReportOpen]);
 
   // Keyboard Shortcuts
   useEffect(() => {
     const handleKeyDown = (e) => {
-      if (isFinished) return;
+      if (isFinished || isReportOpen) return;
 
       if (e.code === 'Space') {
         e.preventDefault();
@@ -144,35 +146,30 @@ export default function FlashcardMode({ questions: initialQuestions, onExit }) {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isRevealed, isFinished, deck]);
+  }, [isRevealed, isFinished, deck, isReportOpen]);
 
   // Card Action Handlers (stopPropagation prevents flipping the card when clicked)
   const handleBookmark = async (e) => {
     e.stopPropagation();
     if (isBookmarked || !currentCard) return;
     setIsBookmarked(true);
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session) return;
-    await supabase.from('saved_items').insert({
-      user_id: session.user.id,
-      question_text: currentCard.question_text,
-      correct_text: currentCard.correct_text,
-      subject: currentCard.subject
-    });
+    try {
+      await saveBookmark(currentCard);
+    } catch (err) {
+      setIsBookmarked(false);
+      alert("Couldn't save this question: " + (err?.message || 'please try again.'));
+    }
   };
 
-  const handleReport = async (e) => {
+  const handleReport = (e) => {
     e.stopPropagation();
     if (isReported || !currentCard) return;
-    if (!window.confirm('Report this question as erroneous?')) return;
-    setIsReported(true);
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session) return;
-    await supabase.from('reported_questions').insert({
-      user_id: session.user.id,
-      question_text: currentCard.question_text
-    });
-    alert('Question reported successfully. Thank you!');
+    setIsReportOpen(true);
+  };
+
+  const closeReport = (reported) => {
+    setIsReportOpen(false);
+    if (reported) setIsReported(true);
   };
 
   if (isFinished) {
@@ -393,6 +390,8 @@ export default function FlashcardMode({ questions: initialQuestions, onExit }) {
           </div>
         )}
       </div>
+
+      {isReportOpen && <ReportDialog question={currentCard} onClose={closeReport} />}
     </div>
   );
 }

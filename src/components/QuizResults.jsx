@@ -3,9 +3,40 @@
 // ==========================================
 
 import React from 'react';
-import { CheckCircle, XCircle, AlertCircle } from 'lucide-react';
+import { CheckCircle, XCircle, AlertCircle, CloudOff, Loader2, RefreshCw } from 'lucide-react';
 
-export default function QuizResults({ results, score, onBack }) {
+function SaveBanner({ status, onRetry }) {
+  if (status === 'saving') {
+    return (
+      <div className="flex items-center justify-center gap-2 text-sm font-bold text-slate-500 dark:text-slate-400 mt-6">
+        <Loader2 className="w-4 h-4 animate-spin" /> Saving your results…
+      </div>
+    );
+  }
+  if (status === 'saved') {
+    return (
+      <div className="flex items-center justify-center gap-2 text-sm font-bold text-emerald-600 dark:text-emerald-400 mt-6">
+        <CheckCircle className="w-4 h-4" /> Results saved to your history and stats
+      </div>
+    );
+  }
+  if (status === 'pending') {
+    return (
+      <div className="max-w-md mx-auto mt-6 p-4 rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-300 dark:border-amber-500/30 text-amber-800 dark:text-amber-300 text-sm">
+        <div className="flex items-center justify-center gap-2 font-bold">
+          <CloudOff className="w-4 h-4" /> Couldn't reach the server
+        </div>
+        <p className="mt-1 opacity-90">Your results are kept on this device and will upload automatically when you're back online.</p>
+        <button onClick={onRetry} className="mt-3 inline-flex items-center gap-2 font-bold px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white transition">
+          <RefreshCw className="w-4 h-4" /> Try again now
+        </button>
+      </div>
+    );
+  }
+  return null;
+}
+
+export default function QuizResults({ results, score, saveStatus, onRetrySave, onBack }) {
   const percentage = Math.round((score / results.length) * 100);
   const missed = results.filter(r => !r.isCorrect);
   const correct = results.filter(r => r.isCorrect);
@@ -24,6 +55,7 @@ export default function QuizResults({ results, score, onBack }) {
             <div className="text-4xl font-black text-slate-700 dark:text-slate-200 mt-2">{percentage}%</div>
           </div>
         </div>
+        <SaveBanner status={saveStatus} onRetry={onRetrySave} />
       </div>
       {missed.length > 0 && (
         <div className="space-y-4">
