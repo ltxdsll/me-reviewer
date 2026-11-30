@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { saveBookmark, shuffle } from '../lib/questions';
+import { supabase } from '../supabaseClient';
 import ReportDialog from './ReportDialog';
+import Explanation from './Explanation';
 import {
   RotateCcw,
   CheckCircle,
@@ -35,6 +37,19 @@ export default function FlashcardMode({ questions: initialQuestions, onExit }) {
 
   const revealTimestampRef = useRef(0);
 
+  // Each card's first manual answer updates its spaced-repetition schedule:
+  // "Got it" = remembered (4), "Repeat later" = struggled (2).
+  const gradedIdsRef = useRef(new Set());
+  const gradeCard = (card, quality) => {
+    if (!card?.id || gradedIdsRef.current.has(card.id)) return;
+    gradedIdsRef.current.add(card.id);
+    supabase
+      .rpc('record_flashcard_review', { p_question_id: card.id, p_quality: quality })
+      .then(({ error }) => {
+        if (error) console.error('Could not update review schedule:', error);
+      });
+  };
+
   const currentCard = deck[0];
   const isFinished = deck.length === 0;
 
@@ -56,6 +71,7 @@ export default function FlashcardMode({ questions: initialQuestions, onExit }) {
     if (!isRevealed || isFinished) return;
     if (Date.now() - revealTimestampRef.current < 250) return;
 
+    gradeCard(currentCard, 2);
     setTotalRepeats((prev) => prev + 1);
     setDeck((prevDeck) => {
       const [first, ...rest] = prevDeck;
@@ -75,6 +91,7 @@ export default function FlashcardMode({ questions: initialQuestions, onExit }) {
     if (!isRevealed || isFinished) return;
     if (Date.now() - revealTimestampRef.current < 250) return;
 
+    gradeCard(currentCard, 4);
     setMasteredCount((prev) => prev + 1);
     setDeck((prevDeck) => prevDeck.slice(1));
   };
@@ -181,7 +198,7 @@ export default function FlashcardMode({ questions: initialQuestions, onExit }) {
           </div>
           <h2 className="text-3xl font-black text-slate-800 dark:text-white mb-2">Deck Completed!</h2>
           <p className="text-sm text-slate-500 dark:text-slate-400 mb-8">
-            Quick recall session finished. No stats or history were recorded.
+            Quick recall session finished. Your review schedule was updated; stats and history were not.
           </p>
 
           <div className="grid grid-cols-2 gap-4 max-w-sm mx-auto mb-8">
@@ -347,6 +364,7 @@ export default function FlashcardMode({ questions: initialQuestions, onExit }) {
             </div>
           </div>
         )}
+        {isRevealed && <Explanation text={currentCard.explanation} />}
       </div>
 
       {/* Sticky Bottom Controls */}

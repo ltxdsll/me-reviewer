@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { supabase } from './supabaseClient';
 import { LogOut, Moon, Sun, Menu, X, Eye, EyeOff, CloudOff, RefreshCw } from 'lucide-react';
-import { formatQuestion, shuffle } from './lib/questions';
+import { formatQuestion } from './lib/questions';
 import { flushPending, getPending, queueSession } from './lib/quizSync';
+import { MOCK_LENGTHS } from './lib/exam';
+import { clearMock, loadMock, newMockState } from './lib/mockExam';
 
 const SUBJECTS = ['PIPE', 'MDSP', 'MESL'];
 
@@ -28,6 +30,7 @@ import Settings from './components/Settings';
 import QuizActive from './components/QuizActive';
 import QuizResults from './components/QuizResults';
 import FlashcardMode from './components/FlashcardMode';
+import MockExam from './components/MockExam';
 
 export default function App() {
   const [session, setSession] = useState(null);
@@ -51,6 +54,11 @@ export default function App() {
   const [questions, setQuestions] = useState([]);
   const [quizResults, setQuizResults] = useState([]);
   const [quizScore, setQuizScore] = useState(0);
+  // Which kind of session is running: 'review' | 'due' | 'mock'
+  const [quizMode, setQuizMode] = useState('review');
+  const [mockState, setMockState] = useState(null);
+  const [mockInfo, setMockInfo] = useState(null);
+  const [srsSummary, setSrsSummary] = useState(null);
 
   const [filterData, setFilterData] = useState([]);
 
@@ -68,7 +76,15 @@ export default function App() {
     if (serverStats) setStats(normalizeStats(serverStats));
     setPendingCount(remaining);
     setSaveStatus(remaining ? 'pending' : 'saved');
+    loadSrsSummary();
   }, []);
+
+  // Per-subject bank size, items seen, and reviews due (spaced repetition).
+  const loadSrsSummary = async () => {
+    const { data, error } = await supabase.rpc('get_srs_summary');
+    if (error) console.error('Error loading review summary:', error);
+    else setSrsSummary(data || []);
+  };
 
   // Retry unsynced quizzes as soon as the device is back online.
   const userId = session?.user?.id;
@@ -100,6 +116,7 @@ export default function App() {
         setNeedsProfile(false);
         await loadUserStats(session.user.id);
         fetchFilters();
+        loadSrsSummary();
         syncPending(session.user.id);
       }
     }
@@ -177,13 +194,14 @@ export default function App() {
       const formatted = await fetchFormattedQuestions(selectedSubject, selectedSets, selectedTypes, limit);
       if (!formatted) return alert("No questions found for these specific filters.");
       setQuestions(formatted);
+      setQuizMode('review');
       setView('quiz');
     } catch (error) {
       alert("Error generating quiz: " + error.message);
     }
   };
 
-  // NEW: Launches Flashcards without logging history or stats
+  // Flashcards don't log history or stats, but do update the review schedule.
   const startFlashcards = async (selectedSubject, selectedSets, selectedTypes, limit) => {
     try {
       const formatted = await fetchFormattedQuestions(selectedSubject, selectedSets, selectedTypes, limit);
@@ -195,36 +213,84 @@ export default function App() {
     }
   };
 
-  const startWeaknessQuiz = async (selectedSubject, limit) => {
+  // Spaced repetition: questions whose review date has arrived, most overdue first.
+  const startDueReview = async (selectedSubject, limit) => {
     try {
-      const { data: historyData, error: historyError } = await supabase.from('study_history').select('details').eq('user_id', session.user.id).order('created_at', { ascending: false }).limit(30);
-      if (historyError) throw historyError;
-
-      const missedIds = new Set();
-      historyData?.forEach(entry => {
-        entry.details?.forEach(item => {
-          if (!item.isCorrect && item.subject === selectedSubject && item.qid != null) missedIds.add(item.qid);
-        });
-      });
-
-      const missedArray = Array.from(missedIds);
-      if (missedArray.length === 0) return alert(`Great job! You have no recently missed questions for ${selectedSubject}.`);
-
-      const { data, error } = await supabase.from('questions').select('*').eq('subject', selectedSubject).in('id', missedArray.slice(0, 300));
+      const { data, error } = await supabase.rpc('get_due_questions', { p_subject: selectedSubject, p_limit: limit });
       if (error) throw error;
-      if (!data || data.length === 0) return alert(`Could not load missed questions for ${selectedSubject}.`);
-
-      setQuestions(shuffle(data).slice(0, limit).map(formatQuestion));
+      if (!data || data.length === 0) return alert(`Nothing due for ${selectedSubject} right now. Nice work!`);
+      setQuestions(data.map(formatQuestion));
+      setQuizMode('due');
       setView('quiz');
-    } catch (error) { alert("Error generating weakness mode: " + error.message); }
+    } catch (error) {
+      alert('Error loading due reviews: ' + error.message);
+    }
+  };
+
+  const startMockExam = async (selectedSubject, lengthId) => {
+    const length = MOCK_LENGTHS.find(l => l.id === lengthId) || MOCK_LENGTHS[0];
+    try {
+      const formatted = await fetchFormattedQuestions(selectedSubject, null, null, length.items);
+      if (!formatted) return alert(`No ${selectedSubject} questions available yet.`);
+      const state = newMockState({ subject: selectedSubject, lengthId: length.id, questions: formatted, minutes: length.minutes });
+      setMockState(state);
+      setView('mock');
+    } catch (error) {
+      alert('Error starting mock exam: ' + error.message);
+    }
+  };
+
+  const resumeMockExam = () => {
+    const saved = loadMock(session.user.id);
+    if (saved) {
+      setMockState(saved);
+      setView('mock');
+    }
+  };
+
+  const discardMockExam = () => {
+    if (!window.confirm('Discard this mock exam? Your answers so far will not be saved.')) return;
+    clearMock(session.user.id);
+    setMockState(null);
+  };
+
+  const handleMockSubmit = async (state, { timedOut }) => {
+    const usedSec = Math.min(Date.now(), state.endsAt) - state.startedAt;
+    const perItem = Math.round(usedSec / 1000 / state.questions.length);
+    const results = state.questions.map((question, i) => {
+      const key = state.answers[i];
+      const choice = question.choices.find(c => c.key === key);
+      return {
+        question,
+        userAnswer: choice ? choice.text : null,
+        isCorrect: !!choice && choice.key === question.correct_key,
+        isTimeout: false,
+        timeSpent: perItem,
+        skipped: !choice,
+      };
+    });
+    const score = results.filter(r => r.isCorrect).length;
+    setMockInfo({
+      subject: state.subject,
+      timeUsedSec: Math.round(usedSec / 1000),
+      timedOut,
+      unanswered: results.filter(r => r.skipped).length,
+    });
+    clearMock(session.user.id);
+    setMockState(null);
+    setQuizMode('mock');
+    await handleQuizComplete(results, score, 'mock');
   };
 
   // Stats are now computed on the server (record_quiz_session), together with the
   // history entry, in one transaction. The quiz is queued on this device first so it
   // survives a failed request, a closed tab, or a dead phone signal.
-  const handleQuizComplete = async (finalResults, finalScore) => {
+  const handleQuizComplete = async (finalResults, finalScore, modeOverride) => {
     const userId = session.user.id;
+    const mode = modeOverride || quizMode;
+    if (mode !== 'mock') setMockInfo(null);
     queueSession(userId, {
+      p_mode: mode,
       p_session_id: crypto.randomUUID(),
       p_score: finalScore,
       p_total: finalResults.length,
@@ -245,6 +311,11 @@ export default function App() {
     setQuizScore(finalScore);
     setView('results');
     await syncPending(userId);
+  };
+
+  const handleChangeDailyGoal = async (goal) => {
+    const { error } = await supabase.auth.updateUser({ data: { daily_goal: goal } });
+    if (error) alert("Couldn't save your daily goal: " + error.message);
   };
 
   if (authLoading) return <div className="min-h-screen flex items-center justify-center bg-slate-50"><div className="animate-spin h-12 w-12 border-b-2 border-blue-600 rounded-full"></div></div>;
@@ -353,8 +424,15 @@ export default function App() {
               stats={stats}
               filterData={filterData}
               onStartQuiz={startQuiz}
-              onStartWeaknessQuiz={startWeaknessQuiz}
+              onStartDueReview={startDueReview}
               onStartFlashcards={startFlashcards}
+              onStartMockExam={startMockExam}
+              savedMock={loadMock(session.user.id)}
+              onResumeMock={resumeMockExam}
+              onDiscardMock={discardMockExam}
+              srsSummary={srsSummary}
+              dailyGoal={Number(session.user.user_metadata?.daily_goal) || 50}
+              onChangeDailyGoal={handleChangeDailyGoal}
               surname={session.user.user_metadata?.last_name || ''}
             />
           )}
@@ -364,7 +442,16 @@ export default function App() {
           {view === 'dashboard' && activeTab === 'Settings' && <Settings />}
           
           {view === 'quiz' && questions.length > 0 && <QuizActive questions={questions} onComplete={handleQuizComplete} />}
-          {view === 'flashcards' && questions.length > 0 && <FlashcardMode questions={questions} onExit={() => setView('dashboard')} />}
+          {view === 'flashcards' && questions.length > 0 && <FlashcardMode questions={questions} onExit={() => { setView('dashboard'); loadSrsSummary(); }} />}
+          {view === 'mock' && mockState && (
+            <MockExam
+              key={mockState.startedAt}
+              userId={session.user.id}
+              initialState={mockState}
+              onSubmit={handleMockSubmit}
+              onExit={() => { setMockState(null); setView('dashboard'); }}
+            />
+          )}
           {view === 'results' && (
             <QuizResults
               results={quizResults}
@@ -372,6 +459,7 @@ export default function App() {
               saveStatus={saveStatus}
               onRetrySave={() => syncPending(session.user.id)}
               onBack={() => setView('dashboard')}
+              mock={mockInfo}
             />
           )}
         </div>

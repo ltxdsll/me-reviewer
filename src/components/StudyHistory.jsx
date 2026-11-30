@@ -45,7 +45,13 @@ export default function StudyHistory({ userId }) {
                   <div className="text-sm text-slate-500 dark:text-slate-400 font-bold mb-1 tracking-wider uppercase">
                     {new Date(session.created_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
                   </div>
-                  <div className="font-black text-slate-800 dark:text-white text-xl">
+                  <div className="font-black text-slate-800 dark:text-white text-xl flex items-center gap-2 flex-wrap">
+                    {session.mode === 'mock' && (
+                      <span className="px-2 py-0.5 rounded-md text-[11px] font-black bg-violet-600 text-white">MOCK</span>
+                    )}
+                    {session.mode === 'due' && (
+                      <span className="px-2 py-0.5 rounded-md text-[11px] font-black bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300">SMART REVIEW</span>
+                    )}
                     Score: {session.score} / {session.total} <span className="text-sm font-semibold text-slate-500 ml-2">({Math.round((session.score/session.total)*100)}%)</span>
                   </div>
                 </div>

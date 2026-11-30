@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { saveBookmark } from '../lib/questions';
 import ReportDialog from './ReportDialog';
+import Explanation from './Explanation';
 import {
   Clock,
   CheckCircle,
@@ -274,6 +275,8 @@ export default function QuizActive({ questions: initialQuestions, onComplete }) 
             );
           })}
         </div>
+
+        {hasAnswered && <Explanation text={currentQ.explanation} className="mb-4" />}
 
         {!hasAnswered && (
           <div className="text-center mt-6">

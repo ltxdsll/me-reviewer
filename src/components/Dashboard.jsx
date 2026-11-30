@@ -11,16 +11,21 @@ import {
   ChevronLeft,
   ChevronRight,
   Search,
-  X
+  X,
+  Award,
+  Timer
 } from 'lucide-react';
+import ExamPlanner from './ExamPlanner';
+import { EXAM, EXAM_SUBJECTS, MOCK_LENGTHS, formatDuration } from '../lib/exam';
 
 const SUBJECTS = ['PIPE', 'MDSP', 'MESL'];
 const WEEKDAYS = ['Su', 'M', 'Tu', 'W', 'Th', 'F', 'Sa'];
 
 const MODES = [
   { id: 'review', label: 'Review', activeText: 'text-emerald-600 dark:text-emerald-400' },
-  { id: 'weakness', label: 'Weakness', activeText: 'text-red-600 dark:text-red-400' },
-  { id: 'flashcards', label: 'Flashcards', activeText: 'text-blue-600 dark:text-blue-400' }
+  { id: 'due', label: 'Due', activeText: 'text-red-600 dark:text-red-400' },
+  { id: 'flashcards', label: 'Flashcards', activeText: 'text-blue-600 dark:text-blue-400' },
+  { id: 'mock', label: 'Mock Exam', activeText: 'text-violet-600 dark:text-violet-400' }
 ];
 
 const GITHUB_LEVEL_CLASSES = [
@@ -140,9 +145,9 @@ function useMatchingQuestionCount(subject, sets, types, filterData) {
 function ModeSwitcherBar({ activeMode, onChange, activeModeIndex }) {
   return (
     <div className="bg-slate-200/75 dark:bg-slate-800/90 p-1.5 rounded-2xl border border-slate-200/80 dark:border-slate-700/80">
-      <div className="relative grid grid-cols-3">
+      <div className="relative grid grid-cols-4">
         <div
-          className="absolute inset-y-0 left-0 w-1/3 bg-white dark:bg-slate-900 rounded-xl shadow-sm transition-transform duration-300 ease-out pointer-events-none"
+          className="absolute inset-y-0 left-0 w-1/4 bg-white dark:bg-slate-900 rounded-xl shadow-sm transition-transform duration-300 ease-out pointer-events-none"
           style={{ transform: `translateX(${activeModeIndex * 100}%)` }}
         />
         {MODES.map((mode) => {
@@ -152,7 +157,7 @@ function ModeSwitcherBar({ activeMode, onChange, activeModeIndex }) {
               key={mode.id}
               type="button"
               onClick={() => onChange(mode.id)}
-              className={`relative z-10 py-3 md:py-3.5 text-sm md:text-base font-extrabold tracking-wide rounded-xl transition-colors duration-200 ${
+              className={`relative z-10 py-3 md:py-3.5 text-[13px] sm:text-sm lg:text-base font-extrabold tracking-wide rounded-xl transition-colors duration-200 ${
                 isActive
                   ? mode.activeText
                   : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
@@ -425,12 +430,47 @@ function CompactMonthHeatmap({ monthData, onSelectCell, showMonthSubheader = fal
   );
 }
 
+function SavedMockBanner({ savedMock, onResume, onDiscard }) {
+  const [now] = useState(() => Date.now());
+  return (
+        <div className="md:col-span-2 flex flex-col sm:flex-row sm:items-center gap-3 p-4 rounded-2xl bg-violet-50 dark:bg-violet-900/20 border border-violet-300 dark:border-violet-500/30">
+          <div className="flex items-center gap-3 flex-1 min-w-0">
+            <Timer className="w-6 h-6 text-violet-600 dark:text-violet-400 shrink-0" />
+            <div className="min-w-0">
+              <div className="font-black text-violet-900 dark:text-violet-200">Unfinished {savedMock.subject} mock exam</div>
+              <div className="text-xs font-semibold text-violet-700 dark:text-violet-300">
+                {Object.keys(savedMock.answers || {}).length}/{savedMock.questions.length} answered ·{' '}
+                {savedMock.endsAt > now
+                  ? `${formatDuration((savedMock.endsAt - now) / 1000)} left — the clock is still running`
+                  : "time's up — open it to see your score"}
+              </div>
+            </div>
+          </div>
+          <div className="flex gap-2">
+            <button type="button" onClick={onDiscard} className="px-4 py-2 rounded-xl text-sm font-bold text-violet-700 dark:text-violet-300 hover:bg-violet-100 dark:hover:bg-violet-900/40 transition">
+              Discard
+            </button>
+            <button type="button" onClick={onResume} className="px-5 py-2 rounded-xl text-sm font-bold bg-violet-600 hover:bg-violet-700 text-white transition">
+              Resume
+            </button>
+          </div>
+        </div>
+  );
+}
+
 export default function Dashboard({
   stats,
   filterData,
   onStartQuiz,
-  onStartWeaknessQuiz,
+  onStartDueReview,
   onStartFlashcards,
+  onStartMockExam,
+  savedMock,
+  onResumeMock,
+  onDiscardMock,
+  srsSummary,
+  dailyGoal,
+  onChangeDailyGoal,
   surname
 }) {
   const [activeMode, setActiveMode] = useState('review');
@@ -441,9 +481,13 @@ export default function Dashboard({
   const [reviewSetSearch, setReviewSetSearch] = useState('');
   const [reviewTypes, setReviewTypes] = useState([]);
 
-  // 2. Weakness Mode State
-  const [weaknessSubject, setWeaknessSubject] = useState('');
-  const [missedCountsBySubject, setMissedCountsBySubject] = useState(null);
+  // 2. Due (spaced repetition) Mode State
+  const [dueSubject, setDueSubject] = useState('');
+
+  // 5. Mock Exam State
+  const [mockSubject, setMockSubject] = useState('');
+  const [mockLength, setMockLength] = useState('full');
+  const [recentMocks, setRecentMocks] = useState(null);
 
   // 3. Flashcard Mode State
   const [fcSubject, setFcSubject] = useState('');
@@ -469,37 +513,29 @@ export default function Dashboard({
 
   useEffect(() => {
     let cancelled = false;
-    async function loadMissedCounts() {
+    async function loadRecentMocks() {
       const { data: sessionData } = await supabase.auth.getSession();
       const uid = sessionData?.session?.user?.id;
       if (!uid) return;
-
       const { data } = await supabase
         .from('study_history')
-        .select('details')
+        .select('id, created_at, score, total, details')
         .eq('user_id', uid)
+        .eq('mode', 'mock')
         .order('created_at', { ascending: false })
-        .limit(30);
-
+        .limit(5);
       if (cancelled || !data) return;
-
-      const setsMap = { PIPE: new Set(), MDSP: new Set(), MESL: new Set() };
-      data.forEach((row) => {
-        row.details?.forEach((item) => {
-          if (!item.isCorrect && setsMap[item.subject]) {
-            setsMap[item.subject].add(item.q);
-          }
-        });
-      });
-
-      setMissedCountsBySubject({
-        PIPE: setsMap.PIPE.size,
-        MDSP: setsMap.MDSP.size,
-        MESL: setsMap.MESL.size
-      });
+      setRecentMocks(
+        data.map((row) => ({
+          id: row.id,
+          date: row.created_at,
+          pct: row.total ? Math.round((row.score / row.total) * 100) : 0,
+          total: row.total,
+          subject: row.details?.[0]?.subject || '',
+        }))
+      );
     }
-
-    loadMissedCounts();
+    loadRecentMocks();
     return () => {
       cancelled = true;
     };
@@ -540,14 +576,25 @@ export default function Dashboard({
     onStartQuiz(reviewSubject, reviewSets, reviewTypes, limit);
   };
 
-  // Weakness Mode Handlers
-  const resetWeaknessMode = () => {
-    setWeaknessSubject('');
+  // Due Mode Handlers
+  const srsBySubject = useMemo(() => {
+    const map = {};
+    (srsSummary || []).forEach((r) => {
+      map[r.subject] = r;
+    });
+    return map;
+  }, [srsSummary]);
+
+  const handleStartDue = (limit) => {
+    if (!dueSubject) return alert('Please select a subject first.');
+    onStartDueReview(dueSubject, limit);
   };
 
-  const handleStartWeakness = () => {
-    if (!weaknessSubject) return alert('Please select a subject first.');
-    onStartWeaknessQuiz(weaknessSubject, 30);
+  // Mock Exam Handlers
+  const handleStartMock = () => {
+    if (!mockSubject) return alert('Please select a subject first.');
+    if (savedMock) return alert('Finish or discard your unfinished mock exam first.');
+    onStartMockExam(mockSubject, mockLength);
   };
 
   // Flashcard Mode Handlers
@@ -625,8 +672,9 @@ export default function Dashboard({
       : 0;
 
   const activeModeIndex = MODES.findIndex((m) => m.id === activeMode);
-  const weaknessMatchCount =
-    weaknessSubject && missedCountsBySubject ? missedCountsBySubject[weaknessSubject] : null;
+  const dueCount = dueSubject ? srsBySubject[dueSubject]?.due_now ?? 0 : null;
+  const selectedMockLength = MOCK_LENGTHS.find((l) => l.id === mockLength) || MOCK_LENGTHS[0];
+  const mockBankSize = mockSubject ? srsBySubject[mockSubject]?.bank_total ?? 0 : null;
 
   const activeSubjects = SUBJECTS.filter(
     (subj) => stats.subjects[subj] && stats.subjects[subj].total > 0
@@ -635,8 +683,10 @@ export default function Dashboard({
   const desktopLeftBorderAccent =
     activeMode === 'review'
       ? 'md:border-emerald-500/25'
-      : activeMode === 'weakness'
+      : activeMode === 'due'
       ? 'md:border-red-500/25'
+      : activeMode === 'mock'
+      ? 'md:border-violet-500/25'
       : 'md:border-blue-500/25';
 
   const renderSubjectCard = (subjectName) => {
@@ -709,6 +759,16 @@ export default function Dashboard({
           </div>
         </h1>
       </div>
+
+      <ExamPlanner
+        stats={stats}
+        srsSummary={srsSummary}
+        dailyGoal={dailyGoal}
+        onChangeDailyGoal={onChangeDailyGoal}
+        onReviewDue={() => setActiveMode('due')}
+      />
+
+      {savedMock && <SavedMockBanner savedMock={savedMock} onResume={onResumeMock} onDiscard={onDiscardMock} />}
 
       {/* MOBILE-ONLY STANDALONE MODE SWITCHER (Preserves Mobile View) */}
       <div className="md:hidden">
@@ -800,36 +860,40 @@ export default function Dashboard({
                   onClick={() => handleStartReview(100)}
                   className="w-full bg-emerald-50/70 dark:bg-slate-800 text-emerald-800 dark:text-slate-200 font-bold py-2.5 px-3 rounded-xl text-xs sm:text-sm hover:bg-emerald-100 dark:hover:bg-slate-700 disabled:opacity-50 transition border border-emerald-200/70 dark:border-slate-700"
                 >
-                  Mock Exam (100)
+                  Practice (100)
                 </button>
               </div>
             </div>
           </div>
         )}
 
-        {/* WEAKNESS MODE */}
-        {activeMode === 'weakness' && (
+        {/* DUE (SPACED REPETITION) MODE */}
+        {activeMode === 'due' && (
           <div className="bg-white dark:bg-slate-900 md:bg-transparent md:dark:bg-transparent p-4 sm:p-6 md:p-0 rounded-2xl md:rounded-none border border-red-200/80 dark:border-red-500/25 md:border-0 shadow-sm md:shadow-none animate-in fade-in slide-in-from-bottom-2 duration-300">
-            <div className="flex items-center justify-between gap-2 mb-4">
+            <div className="flex items-center justify-between gap-2 mb-2">
               <div className="flex items-center gap-2 flex-wrap">
                 <h3 className="text-xl font-extrabold text-slate-800 dark:text-white tracking-tight flex items-center gap-2">
                   <AlertCircle className="w-5 h-5 text-red-500 shrink-0" />
-                  Weakness Mode
+                  Smart Review
                 </h3>
-                {weaknessMatchCount !== null && (
+                {dueCount !== null && (
                   <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-red-50 dark:bg-red-500/15 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-500/30 animate-in fade-in duration-200">
-                    {weaknessMatchCount} missed
+                    {dueCount} due
                   </span>
                 )}
               </div>
               <button
                 type="button"
-                onClick={resetWeaknessMode}
+                onClick={() => setDueSubject('')}
                 className="flex items-center gap-1 text-xs font-bold text-slate-400 hover:text-slate-800 dark:hover:text-white transition shrink-0"
               >
                 <RotateCcw className="w-3.5 h-3.5" /> Reset
               </button>
             </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">
+              Questions you missed come back tomorrow; ones you get right come back after longer and longer gaps
+              (1 day, 3 days, about a week…). A few minutes here every day beats cramming.
+            </p>
 
             <div className="mb-5">
               <label className="block text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
@@ -837,32 +901,56 @@ export default function Dashboard({
               </label>
               <div className="grid grid-cols-3 gap-2">
                 {SUBJECTS.map((subj) => {
-                  const isSelected = weaknessSubject === subj;
+                  const isSelected = dueSubject === subj;
+                  const info = srsBySubject[subj];
+                  const disabled = !info || info.bank_total === 0;
                   return (
                     <button
                       key={subj}
                       type="button"
-                      onClick={() => setWeaknessSubject(isSelected ? '' : subj)}
-                      className={`py-2 px-3 rounded-xl border text-sm font-bold transition-all active:scale-[0.98] ${
+                      disabled={disabled}
+                      onClick={() => setDueSubject(isSelected ? '' : subj)}
+                      className={`py-2 px-2 rounded-xl border text-sm font-bold transition-all active:scale-[0.98] disabled:opacity-40 disabled:cursor-not-allowed ${
                         isSelected
                           ? 'bg-red-600 border-red-600 text-white shadow-sm'
                           : 'bg-white dark:bg-slate-800/90 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-slate-400 dark:hover:border-slate-500'
                       }`}
                     >
-                      {subj}
+                      <div>{subj}</div>
+                      <div className={`text-[10px] font-semibold ${isSelected ? 'text-white/80' : 'text-slate-400'}`}>
+                        {disabled ? 'no items yet' : `${info.due_now} due`}
+                      </div>
                     </button>
                   );
                 })}
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={handleStartWeakness}
-              className="w-full bg-red-600 hover:bg-red-700 text-white font-bold py-3 rounded-xl flex items-center justify-center gap-2 transition shadow-sm active:scale-[0.99]"
-            >
-              <Play className="w-4 h-4 fill-current" /> Review Missed Items
-            </button>
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                disabled={dueCount === 0}
+                onClick={() => handleStartDue(30)}
+                className="w-full bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white font-bold py-3 rounded-xl flex items-center justify-center gap-2 transition shadow-sm active:scale-[0.99]"
+              >
+                <Play className="w-4 h-4 fill-current" />
+                {dueCount ? `Review ${Math.min(dueCount, 30)} due` : dueCount === 0 ? 'Nothing due — come back tomorrow' : 'Review due items'}
+              </button>
+              {dueCount > 30 && (
+                <button
+                  type="button"
+                  onClick={() => handleStartDue(100)}
+                  className="w-full bg-red-50/70 dark:bg-slate-800 text-red-800 dark:text-slate-200 font-bold py-2.5 px-3 rounded-xl text-sm hover:bg-red-100 dark:hover:bg-slate-700 transition border border-red-200/70 dark:border-slate-700"
+                >
+                  Catch up ({Math.min(dueCount, 100)})
+                </button>
+              )}
+              {dueSubject && srsBySubject[dueSubject]?.due_tomorrow > 0 && (
+                <div className="text-center text-xs text-slate-400">
+                  {srsBySubject[dueSubject].due_tomorrow} more due within the next day
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -917,6 +1005,122 @@ export default function Dashboard({
                   : 'Start Flashcards'}
               </span>
             </button>
+          </div>
+        )}
+        {/* MOCK EXAM MODE */}
+        {activeMode === 'mock' && (
+          <div className="bg-white dark:bg-slate-900 md:bg-transparent md:dark:bg-transparent p-4 sm:p-6 md:p-0 rounded-2xl md:rounded-none border border-violet-200/80 dark:border-violet-500/25 md:border-0 shadow-sm md:shadow-none animate-in fade-in slide-in-from-bottom-2 duration-300">
+            <div className="flex items-center gap-2 mb-2">
+              <h3 className="text-xl font-extrabold text-slate-800 dark:text-white tracking-tight flex items-center gap-2">
+                <Award className="w-5 h-5 text-violet-600 dark:text-violet-400 shrink-0" />
+                Mock Board Exam
+              </h3>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">
+              Like the real thing: one clock for the whole exam (the board gives 6 hours per subject), no answers
+              shown until you submit, and you can flag and change answers. Passing is a {EXAM.passingAverage}% average
+              with no subject below {EXAM.subjectMinimum}%.
+            </p>
+
+            <div className="mb-4">
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+                Select Subject
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                {SUBJECTS.map((subj) => {
+                  const isSelected = mockSubject === subj;
+                  const info = srsBySubject[subj];
+                  const disabled = !info || info.bank_total === 0;
+                  return (
+                    <button
+                      key={subj}
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => setMockSubject(isSelected ? '' : subj)}
+                      className={`py-2 px-2 rounded-xl border text-sm font-bold transition-all active:scale-[0.98] disabled:opacity-40 disabled:cursor-not-allowed ${
+                        isSelected
+                          ? 'bg-violet-600 border-violet-600 text-white shadow-sm'
+                          : 'bg-white dark:bg-slate-800/90 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-slate-400 dark:hover:border-slate-500'
+                      }`}
+                    >
+                      <div>{subj}</div>
+                      <div className={`text-[10px] font-semibold ${isSelected ? 'text-white/80' : 'text-slate-400'}`}>
+                        {disabled ? 'no items yet' : `${EXAM_SUBJECTS[subj]?.weight}% of exam`}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="mb-4">
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+                Length
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                {MOCK_LENGTHS.map((len) => {
+                  const isSelected = mockLength === len.id;
+                  return (
+                    <button
+                      key={len.id}
+                      type="button"
+                      onClick={() => setMockLength(len.id)}
+                      className={`py-2 px-2 rounded-xl border text-sm font-bold transition-all ${
+                        isSelected
+                          ? 'bg-violet-600 border-violet-600 text-white shadow-sm'
+                          : 'bg-white dark:bg-slate-800/90 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-slate-400'
+                      }`}
+                    >
+                      <div>{len.label}</div>
+                      <div className={`text-[10px] font-semibold ${isSelected ? 'text-white/80' : 'text-slate-400'}`}>
+                        {len.items} items · {len.minutes >= 60 ? `${len.minutes / 60}h` : `${len.minutes}m`}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={!mockSubject || !!savedMock}
+              onClick={handleStartMock}
+              className="w-full bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white font-bold py-3 rounded-xl flex items-center justify-center gap-2 transition shadow-sm active:scale-[0.99]"
+            >
+              <Play className="w-4 h-4 fill-current" />
+              {savedMock
+                ? 'Finish your unfinished mock first'
+                : mockSubject
+                ? `Start ${mockSubject} mock (${Math.min(selectedMockLength.items, mockBankSize || selectedMockLength.items)} items)`
+                : 'Start mock exam'}
+            </button>
+
+            {recentMocks && recentMocks.length > 0 && (
+              <div className="mt-5">
+                <div className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">Recent mocks</div>
+                <ul className="space-y-1.5">
+                  {recentMocks.map((m) => (
+                    <li key={m.id} className="flex items-center justify-between text-sm px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800/60">
+                      <span className="font-semibold text-slate-600 dark:text-slate-300">
+                        {m.subject} · {m.total} items ·{' '}
+                        {new Date(m.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+                      </span>
+                      <span
+                        className={`font-black ${
+                          m.pct >= EXAM.passingAverage
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : m.pct >= EXAM.subjectMinimum
+                            ? 'text-amber-600 dark:text-amber-400'
+                            : 'text-red-600 dark:text-red-400'
+                        }`}
+                      >
+                        {m.pct}%
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
         )}
       </div>
