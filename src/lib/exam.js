@@ -27,8 +27,19 @@ export const MOCK_LENGTHS = [
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+// Philippine time is UTC+8 all year (no daylight saving).
+const MANILA_OFFSET_MS = 8 * 60 * 60 * 1000;
+
+// Whole calendar days (Philippine time) from `now` to `date`, so the count
+// drops by one at 12:00 AM Manila time, not at the exam's 8:00 AM start time.
 export function daysUntil(date, now = new Date()) {
-  return Math.max(0, Math.ceil((date.getTime() - now.getTime()) / DAY_MS));
+  const manilaDay = (d) => Math.floor((d.getTime() + MANILA_OFFSET_MS) / DAY_MS);
+  return Math.max(0, manilaDay(date) - manilaDay(now));
+}
+
+// Milliseconds until the next 12:00 AM in Philippine time.
+export function msUntilManilaMidnight(now = new Date()) {
+  return DAY_MS - ((now.getTime() + MANILA_OFFSET_MS) % DAY_MS);
 }
 
 // Today's date in Philippine time, as stored in stats.history (YYYY-MM-DD).

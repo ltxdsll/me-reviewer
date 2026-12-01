@@ -1,6 +1,35 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { CalendarClock, Target, RotateCcw, Telescope, Pencil, Check, AlertTriangle } from 'lucide-react';
-import { EXAM, daysUntil, manilaToday } from '../lib/exam';
+import { EXAM, daysUntil, manilaToday, msUntilManilaMidnight } from '../lib/exam';
+
+// Current time that refreshes at 12:00 AM Manila time (and when the tab comes
+// back into view, since timers can stall while a phone/laptop sleeps).
+function useManilaDayClock() {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    let timer;
+    const schedule = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        setNow(new Date());
+        schedule();
+      }, msUntilManilaMidnight() + 1000);
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        setNow(new Date());
+        schedule();
+      }
+    };
+    schedule();
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, []);
+  return now;
+}
 
 const GOAL_PRESETS = [25, 50, 100, 150];
 
@@ -19,7 +48,7 @@ export default function ExamPlanner({ stats, srsSummary, dailyGoal, onChangeDail
   const [editingGoal, setEditingGoal] = useState(false);
   const [goalDraft, setGoalDraft] = useState(String(dailyGoal));
 
-  const now = new Date();
+  const now = useManilaDayClock();
   const daysLeft = daysUntil(EXAM.startsAt, now);
   const filingDaysLeft = daysUntil(EXAM.filingDeadline, now);
   const filingOpen = EXAM.filingDeadline.getTime() > now.getTime();
