@@ -1,4 +1,4 @@
-import { supabase } from '../supabaseClient';
+import { supabase } from './supabaseClient';
 
 // Finished quizzes are written to this device first, then sent to Supabase.
 // If sending fails (weak signal, offline, expired login), they stay queued and are

@@ -1,4 +1,4 @@
-import { supabase } from '../supabaseClient';
+import { supabase } from './supabaseClient';
 
 // Fair (Fisher–Yates) shuffle. Returns a new array.
 export function shuffle(items) {

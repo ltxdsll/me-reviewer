@@ -1,93 +1,132 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { supabase } from './supabaseClient';
-import { LogOut, Moon, Sun, Menu, X, Eye, EyeOff, CloudOff, RefreshCw } from 'lucide-react';
-import { formatQuestion } from './lib/questions';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { BarChart3, Bookmark, CloudOff, Dumbbell, Flame, House, LoaderCircle, RefreshCw, User } from 'lucide-react';
+import { supabase } from './lib/supabaseClient';
+import { formatQuestion, shuffle } from './lib/questions';
 import { flushPending, getPending, queueSession } from './lib/quizSync';
-import { MOCK_LENGTHS } from './lib/exam';
+import { MOCK_LENGTHS, manilaToday } from './lib/exam';
 import { clearMock, loadMock, newMockState } from './lib/mockExam';
+import { streakOf, xpOf } from './lib/gamify';
+import { CompleteProfile, Login } from './components/Auth';
+import Home from './components/Home';
+import Practice from './components/Practice';
+import Stats from './components/Stats';
+import { Saved, You } from './components/Library';
+import Quiz from './components/Quiz';
+import Flashcards from './components/Flashcards';
+import Mock from './components/Mock';
+import Results from './components/Results';
+import { Btn, Sheet, ToastProvider, cx, useToast } from './components/ui';
 
 const SUBJECTS = ['PIPE', 'MDSP', 'MESL'];
+const TABS = [
+  { id: 'home', label: 'Home', icon: House },
+  { id: 'practice', label: 'Practice', icon: Dumbbell },
+  { id: 'stats', label: 'Progress', icon: BarChart3 },
+  { id: 'saved', label: 'Saved', icon: Bookmark },
+  { id: 'you', label: 'You', icon: User },
+];
 
 function normalizeStats(raw) {
-  const s = { totalQuizzes: 0, totalQuestions: 0, correctAnswers: 0, totalTimeSpent: 0, history: {}, ...(raw || {}) };
+  const s = { totalQuestions: 0, correctAnswers: 0, totalTimeSpent: 0, totalQuizzes: 0, history: {}, ...(raw || {}) };
   s.history = s.history || {};
   s.subjects = s.subjects || {};
-  SUBJECTS.forEach(subj => {
-    if (!s.subjects[subj]) s.subjects[subj] = { correct: 0, total: 0, types: {}, topics: {} };
-  });
-  Object.values(s.subjects).forEach(subj => {
-    if (!subj.types) subj.types = {};
-    if (!subj.topics) subj.topics = {};
-  });
+  SUBJECTS.forEach((k) => { if (!s.subjects[k]) s.subjects[k] = { correct: 0, total: 0, types: {}, topics: {} }; });
+  Object.values(s.subjects).forEach((x) => { x.types = x.types || {}; x.topics = x.topics || {}; });
   return s;
 }
 
-import Dashboard from './components/Dashboard';
-import Analytics from './components/Analytics';
-import StudyHistory from './components/StudyHistory';
-import SavedItems from './components/SavedItems';
-import Settings from './components/Settings';
-import QuizActive from './components/QuizActive';
-import QuizResults from './components/QuizResults';
-import FlashcardMode from './components/FlashcardMode';
-import MockExam from './components/MockExam';
-
 export default function App() {
+  return (
+    <ToastProvider>
+      <Root />
+    </ToastProvider>
+  );
+}
+
+function Root() {
+  const toast = useToast();
   const [session, setSession] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
-  
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
-  const [isForgotPassword, setIsForgotPassword] = useState(false);
   const [needsProfile, setNeedsProfile] = useState(false);
-  const [firstName, setFirstName] = useState('');
-  const [lastName, setLastName] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  
-  const [view, setView] = useState('dashboard');
-  const [activeTab, setActiveTab] = useState('Dashboard'); 
-  const [isDarkMode, setIsDarkMode] = useState(false);
-  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
-  
+  const [dark, setDark] = useState(() => document.documentElement.classList.contains('dark'));
+
+  const [tab, setTab] = useState('home');
+  const [prefill, setPrefill] = useState(null);
+  const [screen, setScreen] = useState(null); // null | quiz | flash | mock | results
   const [stats, setStats] = useState(null);
+  const [srs, setSrs] = useState(null);
+  const [filterData, setFilterData] = useState([]);
+  const [dailyGoal, setDailyGoal] = useState(50);
+
   const [questions, setQuestions] = useState([]);
-  const [quizResults, setQuizResults] = useState([]);
-  const [quizScore, setQuizScore] = useState(0);
-  // Which kind of session is running: 'review' | 'due' | 'mock'
   const [quizMode, setQuizMode] = useState('review');
   const [mockState, setMockState] = useState(null);
   const [mockInfo, setMockInfo] = useState(null);
-  const [srsSummary, setSrsSummary] = useState(null);
-
-  const [filterData, setFilterData] = useState([]);
-
-  // 'idle' | 'saving' | 'saved' | 'pending' (could not reach the server yet)
+  const [outcome, setOutcome] = useState(null); // { results, score, bestCombo, before }
   const [saveStatus, setSaveStatus] = useState('idle');
   const [pendingCount, setPendingCount] = useState(0);
+  const [starting, setStarting] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const lastRun = useRef(null);
+  const loadedUser = useRef(null);
 
-  const syncPending = useCallback(async (userId) => {
-    if (!userId || getPending(userId).length === 0) {
+  const user = session?.user;
+  const userId = user?.id;
+
+  const loadSrs = useCallback(async () => {
+    const { data, error } = await supabase.rpc('get_srs_summary');
+    if (error) console.error('Error loading review summary:', error);
+    else setSrs(data || []);
+  }, []);
+
+  const syncPending = useCallback(async (uid) => {
+    if (!uid || getPending(uid).length === 0) {
       setPendingCount(0);
       return;
     }
     setSaveStatus('saving');
-    const { stats: serverStats, remaining } = await flushPending(userId);
-    if (serverStats) setStats(normalizeStats(serverStats));
+    const { stats: server, remaining } = await flushPending(uid);
+    if (server) setStats(normalizeStats(server));
     setPendingCount(remaining);
     setSaveStatus(remaining ? 'pending' : 'saved');
-    loadSrsSummary();
-  }, []);
+    loadSrs();
+  }, [loadSrs]);
 
-  // Per-subject bank size, items seen, and reviews due (spaced repetition).
-  const loadSrsSummary = async () => {
-    const { data, error } = await supabase.rpc('get_srs_summary');
-    if (error) console.error('Error loading review summary:', error);
-    else setSrsSummary(data || []);
-  };
+  const loadAll = useCallback(async (u) => {
+    setDailyGoal(Number(u.user_metadata?.daily_goal) || 50);
+    const { data } = await supabase.from('user_stats').select('stats_data').eq('user_id', u.id).maybeSingle();
+    setStats(normalizeStats(data?.stats_data));
+    supabase.from('unique_filters').select('*').then(({ data: f, error }) => {
+      if (error) console.error('Error fetching filters:', error);
+      if (f) setFilterData(f);
+    });
+    loadSrs();
+    syncPending(u.id);
+  }, [loadSrs, syncPending]);
 
-  // Retry unsynced quizzes as soon as the device is back online.
-  const userId = session?.user?.id;
+  useEffect(() => {
+    const handle = async (s) => {
+      setSession(s);
+      if (!s) {
+        loadedUser.current = null;
+        setStats(null);
+      } else if (!s.user.user_metadata?.last_name) {
+        setNeedsProfile(true);
+      } else {
+        setNeedsProfile(false);
+        // Token refreshes and profile edits fire this too; only load once per login.
+        if (loadedUser.current !== s.user.id) {
+          loadedUser.current = s.user.id;
+          await loadAll(s.user);
+        }
+      }
+      setAuthLoading(false);
+    };
+    supabase.auth.getSession().then(({ data: { session: s } }) => handle(s));
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_e, s) => handle(s));
+    return () => subscription.unsubscribe();
+  }, [loadAll]);
+
   useEffect(() => {
     if (!userId) return;
     const onOnline = () => syncPending(userId);
@@ -95,208 +134,124 @@ export default function App() {
     return () => window.removeEventListener('online', onOnline);
   }, [userId, syncPending]);
 
-  useEffect(() => {
-    if (localStorage.getItem('theme') === 'dark') {
-      setIsDarkMode(true);
-      document.documentElement.classList.add('dark');
-    } else {
-      document.documentElement.classList.remove('dark');
-    }
-    supabase.auth.getSession().then(({ data: { session } }) => handleSessionCheck(session));
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => handleSessionCheck(session));
-    return () => subscription.unsubscribe();
-  }, []);
-
-  const handleSessionCheck = async (session) => {
-    setSession(session);
-    if (session) {
-      if (!session.user.user_metadata?.last_name) {
-        setNeedsProfile(true);
-      } else {
-        setNeedsProfile(false);
-        await loadUserStats(session.user.id);
-        fetchFilters();
-        loadSrsSummary();
-        syncPending(session.user.id);
-      }
-    }
-    setAuthLoading(false);
+  const toggleDark = () => {
+    const next = !dark;
+    document.documentElement.classList.toggle('dark', next);
+    localStorage.setItem('theme', next ? 'dark' : 'light');
+    setDark(next);
   };
 
-  const toggleTheme = () => {
-    if (isDarkMode) {
-      document.documentElement.classList.remove('dark');
-      localStorage.setItem('theme', 'light');
-      setIsDarkMode(false);
-    } else {
-      document.documentElement.classList.add('dark');
-      localStorage.setItem('theme', 'dark');
-      setIsDarkMode(true);
-    }
+  const changeGoal = async (goal) => {
+    const n = Math.max(5, Math.min(500, Math.round(Number(goal) || 0)));
+    setDailyGoal(n);
+    const { error } = await supabase.auth.updateUser({ data: { daily_goal: n } });
+    if (error) toast("Couldn't save your goal: " + error.message, { tone: 'bad' });
+    else toast(`Daily goal set to ${n}`, { tone: 'good' });
   };
 
-  const loadUserStats = async (userId) => {
-    try {
-      const { data } = await supabase.from('user_stats').select('stats_data').eq('user_id', userId).maybeSingle();
-      setStats(normalizeStats(data?.stats_data));
-    } catch (err) {
-      console.error("Error fetching stats:", err);
-    }
+  const go = (t, subject = null) => {
+    setTab(t);
+    setPrefill(subject);
+    window.scrollTo({ top: 0 });
   };
 
-  const fetchFilters = async () => {
-    const { data, error } = await supabase.from('unique_filters').select('*');
-    if (error) console.error("Error fetching filters:", error);
-    if (data) setFilterData(data);
-  };
-
-  const handleLogin = async (e) => {
-    e.preventDefault();
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
-    if (error) alert(error.message);
-  };
-
-  const handleForgotPassword = async (e) => {
-    e.preventDefault();
-    const { error } = await supabase.auth.resetPasswordForEmail(email);
-    if (error) alert(error.message);
-    else alert("Password reset link sent to your email!");
-    setIsForgotPassword(false);
-  };
-
-  const handleProfileComplete = async (e) => {
-    e.preventDefault();
-    const { error } = await supabase.auth.updateUser({ password: newPassword, data: { first_name: firstName, last_name: lastName }});
-    if (error) alert(error.message);
-    else {
-      setNeedsProfile(false);
-      await loadUserStats(session.user.id);
-      fetchFilters();
-    }
-  };
-
-  const fetchFormattedQuestions = async (selectedSubject, selectedSets, selectedTypes, limit) => {
+  // ------------------------------------------------------------- starting sessions
+  const fetchQuestions = async (subject, sets, types, limit) => {
     const { data, error } = await supabase.rpc('get_random_questions', {
-      p_subject: selectedSubject,
-      p_sets: selectedSets && selectedSets.length > 0 ? selectedSets : null,
-      p_types: selectedTypes && selectedTypes.length > 0 ? selectedTypes : null,
-      p_limit: limit
+      p_subject: subject,
+      p_sets: sets?.length ? sets : null,
+      p_types: types?.length ? types : null,
+      p_limit: limit,
     });
-
     if (error) throw error;
-    if (!data || data.length === 0) return null;
-
-    return data.map(formatQuestion);
+    return data?.length ? data.map(formatQuestion) : null;
   };
 
-  const startQuiz = async (selectedSubject, selectedSets, selectedTypes, limit) => {
+  const run = async (fn) => {
+    if (starting) return;
+    setStarting(true);
     try {
-      const formatted = await fetchFormattedQuestions(selectedSubject, selectedSets, selectedTypes, limit);
-      if (!formatted) return alert("No questions found for these specific filters.");
-      setQuestions(formatted);
-      setQuizMode('review');
-      setView('quiz');
-    } catch (error) {
-      alert("Error generating quiz: " + error.message);
+      await fn();
+    } catch (e) {
+      toast(e?.message || 'Something went wrong.', { tone: 'bad' });
     }
+    setStarting(false);
   };
 
-  // Flashcards don't log history or stats, but do update the review schedule.
-  const startFlashcards = async (selectedSubject, selectedSets, selectedTypes, limit) => {
-    try {
-      const formatted = await fetchFormattedQuestions(selectedSubject, selectedSets, selectedTypes, limit);
-      if (!formatted) return alert("No questions found for these specific filters.");
-      setQuestions(formatted);
-      setView('flashcards');
-    } catch (error) {
-      alert("Error generating flashcards: " + error.message);
-    }
+  const begin = (list, mode, target) => {
+    setQuestions(list);
+    setQuizMode(mode);
+    setMockInfo(null);
+    setScreen(target);
   };
 
-  // Spaced repetition: questions whose review date has arrived, most overdue first.
-  const startDueReview = async (selectedSubject, limit) => {
-    try {
-      const { data, error } = await supabase.rpc('get_due_questions', { p_subject: selectedSubject, p_limit: limit });
-      if (error) throw error;
-      if (!data || data.length === 0) return alert(`Nothing due for ${selectedSubject} right now. Nice work!`);
-      setQuestions(data.map(formatQuestion));
-      setQuizMode('due');
-      setView('quiz');
-    } catch (error) {
-      alert('Error loading due reviews: ' + error.message);
-    }
+  const actions = {
+    startQuiz: (subject, sets, types, limit) => {
+      lastRun.current = () => actions.startQuiz(subject, sets, types, limit);
+      return run(async () => {
+        const list = await fetchQuestions(subject, sets, types, limit);
+        if (!list) return toast('No questions found for those filters.', { tone: 'bad' });
+        begin(list, 'review', 'quiz');
+      });
+    },
+    startFlash: (subject, sets, types, limit) =>
+      run(async () => {
+        const list = await fetchQuestions(subject, sets, types, limit);
+        if (!list) return toast('No questions found for those filters.', { tone: 'bad' });
+        begin(list, 'review', 'flash');
+      }),
+    startDue: (subject, limit) => {
+      lastRun.current = () => actions.startDue(subject, limit);
+      return run(async () => {
+        const { data, error } = await supabase.rpc('get_due_questions', { p_subject: subject, p_limit: limit });
+        if (error) throw error;
+        if (!data?.length) return toast(`Nothing due for ${subject} right now. Nice work!`, { tone: 'good' });
+        begin(data.map(formatQuestion), 'due', 'quiz');
+      });
+    },
+    startMock: (subject, lengthId) =>
+      run(async () => {
+        const len = MOCK_LENGTHS.find((l) => l.id === lengthId) || MOCK_LENGTHS[0];
+        const list = await fetchQuestions(subject, null, null, len.items);
+        if (!list) return toast(`No ${subject} questions available yet.`, { tone: 'bad' });
+        setMockState(newMockState({ subject, lengthId: len.id, questions: list, minutes: len.minutes }));
+        setScreen('mock');
+      }),
+    resumeMock: () => {
+      const saved = loadMock(userId);
+      if (saved) {
+        setMockState(saved);
+        setScreen('mock');
+      }
+    },
+    discardMock: () => setConfirmDiscard(true),
+    studyQuestions: (ids, kind) =>
+      run(async () => {
+        const { data, error } = await supabase.from('questions').select('*').in('id', ids.slice(0, 200));
+        if (error) throw error;
+        if (!data?.length) return toast('Those questions are no longer in the bank.', { tone: 'bad' });
+        begin(shuffle(data.map(formatQuestion)), 'review', kind === 'cards' ? 'flash' : 'quiz');
+      }),
   };
 
-  const startMockExam = async (selectedSubject, lengthId) => {
-    const length = MOCK_LENGTHS.find(l => l.id === lengthId) || MOCK_LENGTHS[0];
-    try {
-      const formatted = await fetchFormattedQuestions(selectedSubject, null, null, length.items);
-      if (!formatted) return alert(`No ${selectedSubject} questions available yet.`);
-      const state = newMockState({ subject: selectedSubject, lengthId: length.id, questions: formatted, minutes: length.minutes });
-      setMockState(state);
-      setView('mock');
-    } catch (error) {
-      alert('Error starting mock exam: ' + error.message);
-    }
-  };
-
-  const resumeMockExam = () => {
-    const saved = loadMock(session.user.id);
-    if (saved) {
-      setMockState(saved);
-      setView('mock');
-    }
-  };
-
-  const discardMockExam = () => {
-    if (!window.confirm('Discard this mock exam? Your answers so far will not be saved.')) return;
-    clearMock(session.user.id);
-    setMockState(null);
-  };
-
-  const handleMockSubmit = async (state, { timedOut }) => {
-    const usedSec = Math.min(Date.now(), state.endsAt) - state.startedAt;
-    const perItem = Math.round(usedSec / 1000 / state.questions.length);
-    const results = state.questions.map((question, i) => {
-      const key = state.answers[i];
-      const choice = question.choices.find(c => c.key === key);
-      return {
-        question,
-        userKey: choice ? choice.key : null,
-        userAnswer: choice ? choice.text : null,
-        isCorrect: !!choice && choice.key === question.correct_key,
-        isTimeout: false,
-        timeSpent: perItem,
-        skipped: !choice,
-      };
-    });
-    const score = results.filter(r => r.isCorrect).length;
-    setMockInfo({
-      subject: state.subject,
-      timeUsedSec: Math.round(usedSec / 1000),
-      timedOut,
-      unanswered: results.filter(r => r.skipped).length,
-    });
-    clearMock(session.user.id);
-    setMockState(null);
-    setQuizMode('mock');
-    await handleQuizComplete(results, score, 'mock');
-  };
-
-  // Stats are now computed on the server (record_quiz_session), together with the
-  // history entry, in one transaction. The quiz is queued on this device first so it
-  // survives a failed request, a closed tab, or a dead phone signal.
-  const handleQuizComplete = async (finalResults, finalScore, modeOverride) => {
-    const userId = session.user.id;
+  // ------------------------------------------------------------- finishing sessions
+  const handleComplete = async (results, score, bestCombo = 0, modeOverride) => {
     const mode = modeOverride || quizMode;
-    if (mode !== 'mock') setMockInfo(null);
+    const today = manilaToday();
+    setOutcome({
+      results,
+      score,
+      bestCombo,
+      mock: mode === 'mock' ? mockInfo : null,
+      before: { xp: xpOf(stats), history: stats?.history || {}, doneToday: Number(stats?.history?.[today] || 0) },
+    });
     queueSession(userId, {
       p_mode: mode,
       p_session_id: crypto.randomUUID(),
-      p_score: finalScore,
-      p_total: finalResults.length,
-      p_time_spent: Math.round(finalResults.reduce((acc, r) => acc + (r.timeSpent || 0), 0)),
-      p_details: finalResults.map(r => ({
+      p_score: score,
+      p_total: results.length,
+      p_time_spent: Math.round(results.reduce((a, r) => a + (r.timeSpent || 0), 0)),
+      p_details: results.map((r) => ({
         qid: r.question.id,
         q: r.question.question_text,
         userAnswer: r.userAnswer,
@@ -307,164 +262,171 @@ export default function App() {
         topic: r.question.topic,
       })),
     });
-
-    setQuizResults(finalResults);
-    setQuizScore(finalScore);
-    setView('results');
+    setScreen('results');
     await syncPending(userId);
   };
 
-  const handleChangeDailyGoal = async (goal) => {
-    const { error } = await supabase.auth.updateUser({ data: { daily_goal: goal } });
-    if (error) alert("Couldn't save your daily goal: " + error.message);
+  const handleMockSubmit = async (state, { timedOut }) => {
+    const usedSec = Math.min(Date.now(), state.endsAt) - state.startedAt;
+    const perItem = Math.round(usedSec / 1000 / state.questions.length);
+    const results = state.questions.map((question, i) => {
+      const choice = question.choices.find((c) => c.key === state.answers[i]);
+      return {
+        question,
+        userKey: choice ? choice.key : null,
+        userAnswer: choice ? choice.text : null,
+        isCorrect: !!choice && choice.key === question.correct_key,
+        isTimeout: false,
+        timeSpent: perItem,
+        skipped: !choice,
+      };
+    });
+    const score = results.filter((r) => r.isCorrect).length;
+    const info = { subject: state.subject, timeUsedSec: Math.round(usedSec / 1000), timedOut, unanswered: results.filter((r) => r.skipped).length };
+    clearMock(userId);
+    setMockState(null);
+    setMockInfo(info);
+    setQuizMode('mock');
+    // handleComplete reads mockInfo from state, so pass it through the outcome directly.
+    const today = manilaToday();
+    setOutcome({ results, score, bestCombo: 0, mock: info, before: { xp: xpOf(stats), history: stats?.history || {}, doneToday: Number(stats?.history?.[today] || 0) } });
+    queueSession(userId, {
+      p_mode: 'mock',
+      p_session_id: crypto.randomUUID(),
+      p_score: score,
+      p_total: results.length,
+      p_time_spent: Math.round(results.reduce((a, r) => a + (r.timeSpent || 0), 0)),
+      p_details: results.map((r) => ({
+        qid: r.question.id,
+        q: r.question.question_text,
+        userAnswer: r.userAnswer,
+        correctText: r.question.correct_text,
+        isCorrect: r.isCorrect,
+        subject: r.question.subject,
+        type: r.question.question_type,
+        topic: r.question.topic,
+      })),
+    });
+    setScreen('results');
+    await syncPending(userId);
   };
 
-  if (authLoading) return <div className="min-h-screen flex items-center justify-center bg-slate-50"><div className="animate-spin h-12 w-12 border-b-2 border-blue-600 rounded-full"></div></div>;
+  const closeScreen = () => {
+    setScreen(null);
+    setOutcome(null);
+    loadSrs();
+  };
 
-  if (!session) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 font-sans p-4">
-        <div className="p-10 bg-white rounded-2xl shadow-sm border border-slate-200 w-full max-w-md relative">
-          <h2 className="text-3xl font-black mb-6 text-center text-slate-800 tracking-tight">MELE Reviewer</h2>
-          {!isForgotPassword ? (
-            <>
-              <p className="text-center text-slate-500 mb-6 text-sm">Authorized Access Only</p>
-              <form onSubmit={handleLogin} className="flex flex-col gap-4">
-                <input type="email" placeholder="Email" value={email} onChange={e => setEmail(e.target.value)} required className="p-3 rounded-lg border border-slate-300 outline-none" />
-                <div className="relative">
-                  <input type={showPassword ? 'text' : 'password'} placeholder="Password" value={password} onChange={e => setPassword(e.target.value)} required className="p-3 rounded-lg border border-slate-300 outline-none w-full pr-10" />
-                  <button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute right-3 top-3.5 text-slate-400 hover:text-slate-600">{showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}</button>
-                </div>
-                <div className="text-right">
-                  <button type="button" onClick={() => setIsForgotPassword(true)} className="text-sm text-blue-600 hover:underline">Forgot password?</button>
-                </div>
-                <button type="submit" className="p-3 bg-slate-900 text-white rounded-lg font-bold hover:bg-slate-800 transition">Login</button>
-              </form>
-            </>
-          ) : (
-            <>
-              <p className="text-center text-slate-500 mb-6 text-sm">Enter your email to receive a reset link.</p>
-              <form onSubmit={handleForgotPassword} className="flex flex-col gap-4">
-                <input type="email" placeholder="Email" value={email} onChange={e => setEmail(e.target.value)} required className="p-3 rounded-lg border border-slate-300 outline-none" />
-                <button type="submit" className="p-3 bg-blue-600 text-white rounded-lg font-bold hover:bg-blue-700 transition">Send Reset Link</button>
-                <button type="button" onClick={() => setIsForgotPassword(false)} className="text-sm text-slate-500 hover:underline mt-2">Back to Login</button>
-              </form>
-            </>
-          )}
-        </div>
-      </div>
-    );
+  // ------------------------------------------------------------- render
+  if (authLoading) {
+    return <div className="min-h-dvh flex items-center justify-center bg-bg"><LoaderCircle className="w-9 h-9 text-brand animate-spin" /></div>;
   }
+  if (!session) return <Login />;
+  if (needsProfile) return <CompleteProfile onDone={() => { setNeedsProfile(false); loadedUser.current = userId; loadAll(user); }} />;
 
-  if (needsProfile) {
+  const streak = streakOf(stats?.history || {});
+  const savedMock = userId && !mockState ? loadMock(userId) : null;
+
+  if (screen === 'quiz' && questions.length) {
+    return <Quiz key={questions[0]?.id + String(questions.length)} questions={questions} mode={quizMode} onComplete={(r, s, c) => handleComplete(r, s, c)} onQuit={closeScreen} />;
+  }
+  if (screen === 'flash' && questions.length) return <Flashcards questions={questions} onExit={closeScreen} />;
+  if (screen === 'mock' && mockState) {
+    return <Mock key={mockState.startedAt} userId={userId} initialState={mockState} onSubmit={handleMockSubmit} onExit={() => { setMockState(null); closeScreen(); }} />;
+  }
+  if (screen === 'results' && outcome) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 font-sans p-4">
-        <div className="p-10 bg-white rounded-2xl shadow-sm border border-slate-200 w-full max-w-md">
-          <h2 className="text-2xl font-bold mb-2 text-center text-slate-800">Welcome!</h2>
-          <p className="text-center text-slate-500 mb-6 text-sm">Please complete your profile and set a new password to continue.</p>
-          <form onSubmit={handleProfileComplete} className="flex flex-col gap-4">
-            <input type="text" placeholder="First Name" value={firstName} onChange={e => setFirstName(e.target.value)} required className="p-3 rounded-lg border border-slate-300 outline-none focus:ring-2 focus:ring-blue-500" />
-            <input type="text" placeholder="Last Name (e.g. Dela Cruz)" value={lastName} onChange={e => setLastName(e.target.value)} required className="p-3 rounded-lg border border-slate-300 outline-none focus:ring-2 focus:ring-blue-500" />
-            <div className="relative">
-              <input type={showPassword ? 'text' : 'password'} placeholder="New Personal Password (min. 6 chars)" value={newPassword} onChange={e => setNewPassword(e.target.value)} required minLength={6} className="p-3 rounded-lg border border-slate-300 outline-none focus:ring-2 focus:ring-blue-500 w-full pr-10" />
-              <button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute right-3 top-3.5 text-slate-400 hover:text-slate-600">{showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}</button>
-            </div>
-            <button type="submit" className="p-3 bg-blue-600 text-white rounded-lg font-bold hover:bg-blue-700 transition mt-2">Save & Enter Dashboard</button>
-          </form>
-        </div>
-      </div>
+      <Results
+        {...outcome}
+        dailyGoal={dailyGoal}
+        saveStatus={saveStatus}
+        onRetrySave={() => syncPending(userId)}
+        onHome={() => { closeScreen(); go('home'); }}
+        onAgain={lastRun.current && !outcome.mock ? () => { setOutcome(null); setScreen(null); lastRun.current(); } : null}
+      />
     );
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 font-sans flex transition-colors duration-300">
-      
-      {isSidebarOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 flex backdrop-blur-sm transition-all" onClick={() => setIsSidebarOpen(false)}>
-          <div className="w-72 h-full bg-white dark:bg-slate-900 p-6 flex flex-col shadow-2xl animate-in slide-in-from-left-8 duration-300" onClick={e => e.stopPropagation()}>
-            <div className="flex items-center justify-between mb-10">
-              <div className="flex items-center space-x-2 text-blue-700 dark:text-blue-500 font-black text-2xl tracking-tight"><span>MELE Reviewer</span></div>
-              <button onClick={() => setIsSidebarOpen(false)} className="text-slate-500 dark:text-slate-400 p-1 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full transition"><X className="w-6 h-6"/></button>
-            </div>
-            <div className="flex flex-col gap-2 flex-grow">
-              {['Dashboard', 'Analytics', 'Study History', 'Saved Items', 'Settings'].map(tab => (
-                <button key={tab} onClick={() => { setActiveTab(tab); setView('dashboard'); setIsSidebarOpen(false); }} className={`text-left p-3.5 rounded-xl font-bold transition-all ${activeTab === tab ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400 scale-[1.02]' : 'text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800'}`}>
-                  {tab}
-                </button>
-              ))}
-            </div>
-            <button onClick={() => supabase.auth.signOut()} className="flex items-center space-x-3 text-slate-500 dark:text-slate-400 hover:text-red-500 font-bold transition p-3 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-xl">
-              <LogOut className="w-5 h-5" /><span>Logout</span>
+    <div className="min-h-dvh bg-bg md:flex">
+      {/* desktop rail */}
+      <aside className="hidden md:flex flex-col w-60 shrink-0 h-dvh sticky top-0 p-4 border-r border-line">
+        <div className="flex items-center gap-2.5 px-2 py-3 mb-4">
+          <img src="/logo.png" alt="" className="w-9 h-9 rounded-xl object-cover" />
+          <span className="font-black text-lg tracking-tight">MELE Reviewer</span>
+        </div>
+        <nav className="flex flex-col gap-1">
+          {TABS.map((t) => (
+            <button key={t.id} type="button" onClick={() => go(t.id)} className={cx('flex items-center gap-3 px-3.5 py-3 rounded-2xl font-extrabold text-sm transition', tab === t.id ? 'bg-brand-soft text-brand' : 'text-muted hover:bg-soft hover:text-ink')}>
+              <t.icon className="w-5 h-5" /> {t.label}
             </button>
+          ))}
+        </nav>
+        <div className="mt-auto p-3 rounded-2xl bg-fire-soft text-fire font-black flex items-center gap-2 text-sm">
+          <Flame className={cx('w-5 h-5', streak.activeToday && 'fill-current anim-flame')} /> {streak.current}-day streak
+        </div>
+      </aside>
+
+      <main className="flex-1 min-w-0">
+        <div className="max-w-2xl md:max-w-4xl mx-auto px-4 md:px-8 pt-[max(env(safe-area-inset-top),20px)] pb-28 md:pb-12">
+          {pendingCount > 0 && (
+            <button type="button" onClick={() => syncPending(userId)} disabled={saveStatus === 'saving'} className="mb-4 w-full flex items-center justify-center gap-2 text-xs font-extrabold px-3 py-2 rounded-2xl bg-gold-soft text-gold disabled:opacity-70">
+              {saveStatus === 'saving' ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <CloudOff className="w-3.5 h-3.5" />}
+              {pendingCount} session{pendingCount > 1 ? 's' : ''} not synced · Tap to retry
+            </button>
+          )}
+          {!stats ? (
+            <div className="space-y-4">{[0, 1, 2].map((i) => <div key={i} className="skeleton h-40" />)}</div>
+          ) : (
+            <div key={tab} className="anim-fade">
+              {tab === 'home' && <Home surname={user.user_metadata?.last_name} stats={stats} srs={srs} dailyGoal={dailyGoal} onEditGoal={() => go('you')} savedMock={savedMock} actions={actions} go={go} />}
+              {tab === 'practice' && <Practice srs={srs} filterData={filterData} savedMock={savedMock} actions={actions} prefill={prefill} />}
+              {tab === 'stats' && <Stats stats={stats} userId={userId} />}
+              {tab === 'saved' && <Saved userId={userId} actions={actions} />}
+              {tab === 'you' && <You user={user} stats={stats} dailyGoal={dailyGoal} onChangeGoal={changeGoal} dark={dark} onToggleDark={toggleDark} pendingCount={pendingCount} onSync={() => syncPending(userId)} onSignOut={() => supabase.auth.signOut()} />}
+            </div>
+          )}
+        </div>
+      </main>
+
+      {/* mobile tab bar */}
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-card/95 backdrop-blur border-t border-line pb-safe">
+        <div className="grid grid-cols-5 px-2 pt-1.5 pb-1.5">
+          {TABS.map((t) => {
+            const on = tab === t.id;
+            return (
+              <button key={t.id} type="button" onClick={() => go(t.id)} className={cx('flex flex-col items-center gap-0.5 py-1.5 rounded-2xl transition active:scale-90', on ? 'text-brand' : 'text-muted')}>
+                <span className={cx('px-4 py-1 rounded-full transition-colors', on && 'bg-brand-soft')}>
+                  <t.icon className={cx('w-[22px] h-[22px]', on && 'stroke-[2.6]')} />
+                </span>
+                <span className="text-[10px] font-extrabold">{t.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {starting && (
+        <div className="fixed inset-0 z-50 bg-bg/70 backdrop-blur-sm flex items-center justify-center anim-fade">
+          <div className="px-5 py-3 rounded-2xl bg-card border border-line shadow-xl flex items-center gap-3 font-extrabold text-sm">
+            <LoaderCircle className="w-5 h-5 animate-spin text-brand" /> Loading questions…
           </div>
         </div>
       )}
 
-      <div className="flex-1 flex flex-col h-screen overflow-hidden relative">
-        <div className="h-16 flex items-center justify-between px-6 md:px-10 shrink-0">
-          <button onClick={() => setIsSidebarOpen(true)} className="p-2 -ml-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800 transition flex items-center gap-2 font-bold"><Menu className="w-7 h-7" /></button>
-          {pendingCount > 0 && (
-            <button
-              onClick={() => syncPending(session.user.id)}
-              disabled={saveStatus === 'saving'}
-              className="ml-auto mr-3 flex items-center gap-2 text-xs font-bold px-3 py-1.5 rounded-full bg-amber-50 dark:bg-amber-900/20 text-amber-700 dark:text-amber-400 border border-amber-300 dark:border-amber-500/30 hover:bg-amber-100 dark:hover:bg-amber-900/40 transition disabled:opacity-60"
-              title="These quizzes are saved on this device and will upload automatically"
-            >
-              {saveStatus === 'saving' ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <CloudOff className="w-3.5 h-3.5" />}
-              {pendingCount} quiz{pendingCount > 1 ? 'zes' : ''} not synced · Retry
-            </button>
-          )}
-          <button onClick={toggleTheme} className={`p-2 rounded-full bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-700 transition ${pendingCount > 0 ? '' : 'ml-auto'}`}>
-            {isDarkMode ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
-          </button>
-        </div>
-
-        <div className="flex-1 overflow-y-auto p-6 md:px-10 md:pb-10 pt-0 relative flex flex-col">
-          {view === 'dashboard' && activeTab === 'Dashboard' && (
-            <Dashboard
-              stats={stats}
-              filterData={filterData}
-              onStartQuiz={startQuiz}
-              onStartDueReview={startDueReview}
-              onStartFlashcards={startFlashcards}
-              onStartMockExam={startMockExam}
-              savedMock={loadMock(session.user.id)}
-              onResumeMock={resumeMockExam}
-              onDiscardMock={discardMockExam}
-              srsSummary={srsSummary}
-              dailyGoal={Number(session.user.user_metadata?.daily_goal) || 50}
-              onChangeDailyGoal={handleChangeDailyGoal}
-              surname={session.user.user_metadata?.last_name || ''}
-            />
-          )}
-          {view === 'dashboard' && activeTab === 'Analytics' && <Analytics stats={stats} />}
-          {view === 'dashboard' && activeTab === 'Study History' && <StudyHistory userId={session.user.id} />}
-          {view === 'dashboard' && activeTab === 'Saved Items' && <SavedItems userId={session.user.id} />}
-          {view === 'dashboard' && activeTab === 'Settings' && <Settings />}
-          
-          {view === 'quiz' && questions.length > 0 && <QuizActive questions={questions} onComplete={handleQuizComplete} />}
-          {view === 'flashcards' && questions.length > 0 && <FlashcardMode questions={questions} onExit={() => { setView('dashboard'); loadSrsSummary(); }} />}
-          {view === 'mock' && mockState && (
-            <MockExam
-              key={mockState.startedAt}
-              userId={session.user.id}
-              initialState={mockState}
-              onSubmit={handleMockSubmit}
-              onExit={() => { setMockState(null); setView('dashboard'); }}
-            />
-          )}
-          {view === 'results' && (
-            <QuizResults
-              results={quizResults}
-              score={quizScore}
-              saveStatus={saveStatus}
-              onRetrySave={() => syncPending(session.user.id)}
-              onBack={() => setView('dashboard')}
-              mock={mockInfo}
-            />
-          )}
-        </div>
-      </div>
+      <Sheet
+        open={confirmDiscard}
+        onClose={() => setConfirmDiscard(false)}
+        title="Discard this mock exam?"
+        footer={
+          <div className="flex gap-2">
+            <Btn variant="soft" className="flex-1" onClick={() => setConfirmDiscard(false)}>Keep it</Btn>
+            <Btn variant="danger" className="flex-1" onClick={() => { clearMock(userId); setMockState(null); setConfirmDiscard(false); }}>Discard</Btn>
+          </div>
+        }
+      >
+        <p className="text-sm text-muted">Your answers so far will not be saved.</p>
+      </Sheet>
     </div>
   );
 }
