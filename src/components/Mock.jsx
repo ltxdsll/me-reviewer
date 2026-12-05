@@ -150,8 +150,8 @@ export default function Mock({ userId, initialState, onSubmit, onExit }) {
         </div>
       </div>
 
-      <div className="shrink-0 border-t border-line bg-bg pb-safe">
-        <div className="max-w-2xl mx-auto px-4 py-3 flex items-center gap-2">
+      <div className="shrink-0 border-t border-line bg-bg">
+        <div className="max-w-2xl mx-auto px-4 bar-pad flex items-center gap-2">
           <Btn variant="soft" size="sm" onClick={() => goTo(current - 1)} disabled={current === 0} aria-label="Previous" className="!px-3 !py-3"><ChevronLeft className="w-5 h-5" /></Btn>
           <Btn variant={showMap ? 'primary' : 'soft'} size="sm" onClick={() => setShowMap((v) => !v)} className="!py-3"><Grid3x3 className="w-4 h-4" /> Map</Btn>
           <Btn variant="soft" size="sm" onClick={() => goTo(current + 1)} disabled={current === total - 1} aria-label="Next" className="!px-3 !py-3"><ChevronRight className="w-5 h-5" /></Btn>

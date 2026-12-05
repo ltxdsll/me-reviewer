@@ -174,7 +174,10 @@ export function ToastProvider({ children }) {
   const push = useCallback((msg, opts = {}) => {
     const key = ++id.current;
     setItems((p) => [...p.slice(-2), { key, msg, tone: opts.tone || 'ink', icon: opts.icon }]);
-    setTimeout(() => setItems((p) => p.filter((t) => t.key !== key)), opts.ms || 2600);
+    const ms = opts.ms || 2600;
+    // Start the fade-out first, then remove once it has finished.
+    setTimeout(() => setItems((p) => p.map((t) => (t.key === key ? { ...t, leaving: true } : t))), ms - 400);
+    setTimeout(() => setItems((p) => p.filter((t) => t.key !== key)), ms);
   }, []);
   const tones = { ink: 'bg-ink text-bg', good: 'bg-good text-white', bad: 'bg-bad text-white', brand: 'bg-brand text-white' };
   return (
@@ -182,7 +185,7 @@ export function ToastProvider({ children }) {
       {children}
       <div className="fixed left-0 right-0 top-[calc(var(--safe-t)+8px)] z-[90] flex flex-col items-center gap-2 pointer-events-none px-4">
         {items.map((t) => (
-          <div key={t.key} className={cx('anim-pop px-4 py-2.5 rounded-2xl text-sm font-bold shadow-xl flex items-center gap-2 max-w-sm', tones[t.tone])}>
+          <div key={t.key} className={cx(t.leaving ? 'anim-toast-out' : 'anim-toast-in', 'px-4 py-2.5 rounded-2xl text-sm font-bold shadow-xl flex items-center gap-2 max-w-sm', tones[t.tone])}>
             {t.icon}
             {t.msg}
           </div>

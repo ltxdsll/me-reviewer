@@ -245,8 +245,8 @@ export default function Flashcards({ questions: initial, onExit }) {
         </div>
       </div>
 
-      <div className="shrink-0 border-t border-line bg-bg pb-safe">
-        <div className="max-w-2xl mx-auto px-4 py-3">
+      <div className="shrink-0 border-t border-line bg-bg">
+        <div className="max-w-2xl mx-auto px-4 bar-pad">
           {!revealed ? (
             <Btn size="lg" className="w-full" onClick={reveal}>
               <Eye className="w-5 h-5" /> Reveal answer <kbd className="hidden md:inline text-[10px] font-mono border border-white/40 rounded px-1.5">Space</kbd>

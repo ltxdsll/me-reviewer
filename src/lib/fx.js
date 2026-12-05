@@ -79,8 +79,9 @@ export function sfx(kind) {
     if (prefs.sound()) { tone(659, 0, 0.12); tone(880, 0.09, 0.16); }
   } else if (kind === 'wrong') {
     vibrate([30, 40, 30]);
-    // Phone speakers barely reproduce low notes, so this sits mid-range.
-    if (prefs.sound()) { tone(415, 0, 0.16, 'square', 0.06); tone(311, 0.14, 0.28, 'square', 0.06); }
+    // Falling notes, kept mid-range for phone speakers. The gain is set so it sounds
+    // about as loud as the "correct" chime (lower triangle notes need more of it).
+    if (prefs.sound()) { tone(440, 0, 0.12, 'triangle', 0.115); tone(330, 0.1, 0.18, 'triangle', 0.115); }
   } else if (kind === 'combo') {
     vibrate([10, 30, 10]);
     if (prefs.sound()) { tone(784, 0, 0.1); tone(988, 0.08, 0.1); tone(1319, 0.16, 0.2); }

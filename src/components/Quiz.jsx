@@ -29,6 +29,7 @@ export default function Quiz({ questions: initial, mode, onComplete, onQuit }) {
   const [quitOpen, setQuitOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const pausedMs = useRef(null);
+  const scroller = useRef(null);
   const total = initial.length;
   const q = list[index];
   const paused = reportOpen || quitOpen;
@@ -40,6 +41,7 @@ export default function Quiz({ questions: initial, mode, onComplete, onQuit }) {
     setPicked(null);
     setBookmarked(false);
     setReported(false);
+    scroller.current?.scrollTo(0, 0);
   }, [index]);
 
   useEffect(() => {
@@ -203,7 +205,7 @@ export default function Quiz({ questions: initial, mode, onComplete, onQuit }) {
       </div>
 
       {/* question */}
-      <div className="flex-1 overflow-y-auto">
+      <div ref={scroller} className="flex-1 overflow-y-auto">
         <div className="max-w-2xl mx-auto px-4 pt-3 pb-8">
           <div key={index} className="anim-rise">
             <div className="flex items-start justify-between gap-3 mb-4">
@@ -274,8 +276,8 @@ export default function Quiz({ questions: initial, mode, onComplete, onQuit }) {
 
       {/* feedback bar: only after answering, so questions get the whole screen */}
       {answered ? (
-        <div className={cx('shrink-0 border-t-2 pb-safe anim-rise', correct ? 'border-good/30 bg-good-soft' : 'border-bad/30 bg-bad-soft')}>
-          <div className="max-w-2xl mx-auto px-4 pt-3 pb-4 flex items-center gap-3">
+        <div className={cx('shrink-0 border-t-2 anim-rise', correct ? 'border-good/30 bg-good-soft' : 'border-bad/30 bg-bad-soft')}>
+          <div className="max-w-2xl mx-auto px-4 bar-pad flex items-center gap-3">
             <div className="flex-1 min-w-0 anim-pop">
               <div className={cx('font-black text-lg flex items-center gap-2 whitespace-nowrap', correct ? 'text-good-deep dark:text-good' : 'text-bad-deep dark:text-bad')}>
                 {correct ? 'Correct!' : picked ? 'Not quite' : 'Noted'}

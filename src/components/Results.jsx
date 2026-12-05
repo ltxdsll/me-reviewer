@@ -165,8 +165,8 @@ export default function Results({ results, score, bestCombo, before, dailyGoal, 
 
       </div>
 
-      <div className="shrink-0 bg-bg border-t border-line pb-safe">
-        <div className="max-w-xl mx-auto px-4 py-3 flex gap-2.5">
+      <div className="shrink-0 bg-bg border-t border-line">
+        <div className="max-w-xl mx-auto px-4 bar-pad flex gap-2.5">
           <Btn variant="soft" size="lg" className="flex-1" onClick={onHome}>Home</Btn>
           {onAgain && <Btn size="lg" className="flex-[1.6]" onClick={onAgain}>Keep the streak going</Btn>}
         </div>
