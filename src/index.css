@@ -2,6 +2,8 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
   --bg: #f6f6f3;
   --card: #ffffff;
   --ink: #16161d;
@@ -82,7 +84,19 @@ button:disabled { cursor: not-allowed; }
 input, textarea, select { font-family: inherit; }
 :focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 .num { font-variant-numeric: tabular-nums; }
-.pb-safe { padding-bottom: max(env(safe-area-inset-bottom), 0px); }
+/* Bottom bars already have 12px of their own padding; only add what is needed to
+   clear the home indicator, so the space below a button stays close to the space above. */
+.pb-safe { padding-bottom: max(0px, calc(var(--safe-b) - 26px)); }
+.pb-nav { padding-bottom: max(0px, calc(var(--safe-b) - 20px)); }
+
+/* iOS home-screen apps that draw under the status bar report a page that is one
+   status bar too short, leaving an empty strip at the bottom. 100vh is the real height. */
+@media all and (display-mode: standalone) {
+  @supports (-webkit-touch-callout: none) {
+    html { min-height: calc(100% + var(--safe-t)); }
+    .screen { bottom: auto; height: 100vh; }
+  }
+}
 
 /* ---------- motion ---------- */
 @keyframes pop { 0% { transform: scale(.85); opacity: 0 } 60% { transform: scale(1.06); opacity: 1 } 100% { transform: scale(1) } }

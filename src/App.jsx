@@ -367,8 +367,11 @@ function Root() {
         </div>
       </aside>
 
+      {/* keeps scrolled content from running under the phone status bar */}
+      <div className="fixed top-0 inset-x-0 z-20 bg-bg" style={{ height: 'var(--safe-t)' }} />
+
       <main className="flex-1 min-w-0">
-        <div className="max-w-2xl md:max-w-4xl mx-auto px-4 md:px-8 pt-[max(env(safe-area-inset-top),20px)] pb-28 md:pb-12">
+        <div className="max-w-2xl md:max-w-4xl mx-auto px-4 md:px-8 pt-[max(calc(var(--safe-t)+8px),20px)] pb-28 md:pb-12">
           {pendingCount > 0 && (
             <button type="button" onClick={() => syncPending(userId)} disabled={saveStatus === 'saving'} className="mb-4 w-full flex items-center justify-center gap-2 text-xs font-extrabold px-3 py-2 rounded-2xl bg-gold-soft text-gold disabled:opacity-70">
               {saveStatus === 'saving' ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <CloudOff className="w-3.5 h-3.5" />}
@@ -390,7 +393,7 @@ function Root() {
       </main>
 
       {/* mobile tab bar */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-card/95 backdrop-blur border-t border-line pb-safe">
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-card/95 backdrop-blur border-t border-line pb-nav">
         <div className="grid grid-cols-5 px-2 pt-1.5 pb-1.5">
           {TABS.map((t) => {
             const on = tab === t.id;

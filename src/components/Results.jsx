@@ -68,8 +68,9 @@ export default function Results({ results, score, bestCombo, before, dailyGoal, 
   }, [pct, leveled, goalJustMet]);
 
   return (
-    <div className="fixed inset-0 z-40 bg-bg overflow-y-auto anim-fade">
-      <div className="max-w-xl mx-auto px-4 pt-[max(env(safe-area-inset-top),24px)] pb-40">
+    <div className="screen fixed inset-0 z-40 bg-bg flex flex-col anim-fade">
+      <div className="flex-1 overflow-y-auto">
+      <div className="max-w-xl mx-auto px-4 pt-[max(calc(var(--safe-t)+8px),24px)] pb-6">
         <div className="text-center mb-6 anim-pop">
           <div className="text-[11px] font-black uppercase tracking-[.2em] text-muted mb-3">{mock ? 'Mock exam submitted' : 'Session complete'}</div>
           <div className="flex justify-center mb-4">
@@ -162,7 +163,9 @@ export default function Results({ results, score, bestCombo, before, dailyGoal, 
         )}
       </div>
 
-      <div className="fixed bottom-0 inset-x-0 bg-bg/95 backdrop-blur border-t border-line pb-safe z-10">
+      </div>
+
+      <div className="shrink-0 bg-bg border-t border-line pb-safe">
         <div className="max-w-xl mx-auto px-4 py-3 flex gap-2.5">
           <Btn variant="soft" size="lg" className="flex-1" onClick={onHome}>Home</Btn>
           {onAgain && <Btn size="lg" className="flex-[1.6]" onClick={onAgain}>Keep the streak going</Btn>}

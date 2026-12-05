@@ -173,9 +173,9 @@ export default function Quiz({ questions: initial, mode, onComplete, onQuit }) {
   const accent = mode === 'due' ? 'var(--bad)' : 'var(--brand)';
 
   return (
-    <div className="fixed inset-0 z-40 bg-bg flex flex-col anim-fade">
+    <div className="screen fixed inset-0 z-40 bg-bg flex flex-col anim-fade">
       {/* header */}
-      <div className="shrink-0 px-4 pt-[max(env(safe-area-inset-top),12px)] pb-2 max-w-2xl w-full mx-auto">
+      <div className="shrink-0 px-4 pt-[max(calc(var(--safe-t)+4px),12px)] pb-2 max-w-2xl w-full mx-auto">
         <div className="flex items-center gap-3">
           <button type="button" onClick={openQuit} className="p-2 -ml-2 rounded-xl text-muted hover:text-ink hover:bg-soft" aria-label="Quit">
             <X className="w-6 h-6" />
@@ -207,7 +207,7 @@ export default function Quiz({ questions: initial, mode, onComplete, onQuit }) {
         <div className="max-w-2xl mx-auto px-4 pt-3 pb-8">
           <div key={index} className="anim-rise">
             <div className="flex items-start justify-between gap-3 mb-4">
-              <h2 className="text-[19px] sm:text-xl font-extrabold leading-snug whitespace-pre-line flex-1">{q.question_text}</h2>
+              <h2 className="text-[19px] max-[360px]:text-[17px] sm:text-xl font-extrabold leading-snug whitespace-pre-line flex-1">{q.question_text}</h2>
               <div className="flex gap-0.5 shrink-0 -mr-1.5">
                 <button type="button" onClick={openReport} disabled={reported} className={cx('p-2 rounded-xl transition', reported ? 'text-bad bg-bad-soft' : 'text-muted hover:text-bad hover:bg-soft')} title="Report a problem">
                   <Flag className="w-[18px] h-[18px]" />
@@ -272,34 +272,27 @@ export default function Quiz({ questions: initial, mode, onComplete, onQuit }) {
         </div>
       </div>
 
-      {/* feedback bar */}
-      <div
-        className={cx(
-          'shrink-0 border-t-2 transition-colors pb-safe',
-          !answered ? 'border-line bg-bg' : correct ? 'border-good/30 bg-good-soft' : 'border-bad/30 bg-bad-soft'
-        )}
-      >
-        <div className="max-w-2xl mx-auto px-4 py-3 flex items-center gap-3 min-h-[76px]">
-          {answered ? (
-            <>
-              <div className="flex-1 min-w-0 anim-pop">
-                <div className={cx('font-black text-lg flex items-center gap-2', correct ? 'text-good-deep dark:text-good' : 'text-bad-deep dark:text-bad')}>
-                  {correct ? 'Correct!' : picked ? 'Not quite' : "Let's learn this one"}
-                  <span className="relative text-xs font-black px-2 py-0.5 rounded-full bg-gold-soft text-gold flex items-center gap-0.5">
-                    <Zap className="w-3 h-3 fill-current" /> +{xpPop}
-                  </span>
-                </div>
-                {!correct && <div className="text-sm font-semibold truncate">Answer: {q.correct_text}</div>}
+      {/* feedback bar: only after answering, so questions get the whole screen */}
+      {answered ? (
+        <div className={cx('shrink-0 border-t-2 pb-safe anim-rise', correct ? 'border-good/30 bg-good-soft' : 'border-bad/30 bg-bad-soft')}>
+          <div className="max-w-2xl mx-auto px-4 pt-3 pb-4 flex items-center gap-3">
+            <div className="flex-1 min-w-0 anim-pop">
+              <div className={cx('font-black text-lg flex items-center gap-2 whitespace-nowrap', correct ? 'text-good-deep dark:text-good' : 'text-bad-deep dark:text-bad')}>
+                {correct ? 'Correct!' : picked ? 'Not quite' : 'Noted'}
+                <span className="text-xs font-black px-2 py-0.5 rounded-full bg-gold-soft text-gold flex items-center gap-0.5">
+                  <Zap className="w-3 h-3 fill-current" /> +{xpPop}
+                </span>
               </div>
-              <Btn variant={correct ? 'good' : 'danger'} size="lg" onClick={next} disabled={submitting} className="min-w-32">
-                {results.length >= total ? 'Finish' : 'Continue'}
-              </Btn>
-            </>
-          ) : (
-            <div className="flex-1 text-center text-sm font-semibold text-muted py-2">Pick an answer</div>
-          )}
+              {!correct && <div className="text-[13px] leading-snug font-semibold line-clamp-2">Answer: {q.correct_text}</div>}
+            </div>
+            <Btn variant={correct ? 'good' : 'danger'} onClick={next} disabled={submitting} className="min-w-32 shrink-0">
+              {results.length >= total ? 'Finish' : 'Continue'}
+            </Btn>
+          </div>
         </div>
-      </div>
+      ) : (
+        <div className="shrink-0" style={{ height: 'var(--safe-b)' }} />
+      )}
 
       {reportOpen && <ReportSheet question={q} onClose={closeReport} />}
       <Sheet

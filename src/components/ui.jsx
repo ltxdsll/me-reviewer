@@ -158,7 +158,7 @@ export function Sheet({ open, onClose, title, children, footer, z = 60 }) {
           </button>
         </div>
         <div className="px-5 pb-5 overflow-y-auto">{children}</div>
-        {footer && <div className="px-5 pb-5 pt-1 shrink-0 pb-safe">{footer}</div>}
+        {footer && <div className="px-5 pt-1 pb-[max(20px,var(--safe-b))] shrink-0">{footer}</div>}
       </div>
     </div>,
     document.body
@@ -180,7 +180,7 @@ export function ToastProvider({ children }) {
   return (
     <ToastCtx.Provider value={push}>
       {children}
-      <div className="fixed left-0 right-0 top-3 z-[90] flex flex-col items-center gap-2 pointer-events-none px-4">
+      <div className="fixed left-0 right-0 top-[calc(var(--safe-t)+8px)] z-[90] flex flex-col items-center gap-2 pointer-events-none px-4">
         {items.map((t) => (
           <div key={t.key} className={cx('anim-pop px-4 py-2.5 rounded-2xl text-sm font-bold shadow-xl flex items-center gap-2 max-w-sm', tones[t.tone])}>
             {t.icon}

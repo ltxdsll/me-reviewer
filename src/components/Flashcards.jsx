@@ -142,7 +142,7 @@ export default function Flashcards({ questions: initial, onExit }) {
 
   if (finished) {
     return (
-      <div className="fixed inset-0 z-40 bg-bg flex items-center justify-center p-5 anim-fade">
+      <div className="screen fixed inset-0 z-40 bg-bg flex items-center justify-center p-5 anim-fade">
         <div className="w-full max-w-sm text-center anim-pop">
           <div className="w-20 h-20 rounded-3xl bg-good-soft text-good flex items-center justify-center mx-auto mb-5">
             <Sparkles className="w-10 h-10" />
@@ -171,8 +171,8 @@ export default function Flashcards({ questions: initial, onExit }) {
   const others = card.choices?.filter((c) => c.note && c.key !== card.correct_key) || [];
 
   return (
-    <div className="fixed inset-0 z-40 bg-bg flex flex-col anim-fade">
-      <div className="shrink-0 px-4 pt-[max(env(safe-area-inset-top),12px)] pb-2 max-w-2xl w-full mx-auto">
+    <div className="screen fixed inset-0 z-40 bg-bg flex flex-col anim-fade">
+      <div className="shrink-0 px-4 pt-[max(calc(var(--safe-t)+4px),12px)] pb-2 max-w-2xl w-full mx-auto">
         <div className="flex items-center gap-3">
           <button type="button" onClick={onExit} className="p-2 -ml-2 rounded-xl text-muted hover:text-ink hover:bg-soft" aria-label="Exit">
             <X className="w-6 h-6" />

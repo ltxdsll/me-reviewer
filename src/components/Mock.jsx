@@ -68,8 +68,8 @@ export default function Mock({ userId, initialState, onSubmit, onExit }) {
   const timerTone = remaining > 1800 ? 'text-ink' : remaining > 600 ? 'text-fire' : 'text-bad';
 
   return (
-    <div className="fixed inset-0 z-40 bg-bg flex flex-col anim-fade">
-      <div className="shrink-0 px-4 pt-[max(env(safe-area-inset-top),12px)] pb-2 max-w-2xl w-full mx-auto">
+    <div className="screen fixed inset-0 z-40 bg-bg flex flex-col anim-fade">
+      <div className="shrink-0 px-4 pt-[max(calc(var(--safe-t)+4px),12px)] pb-2 max-w-2xl w-full mx-auto">
         <div className="flex items-center gap-3">
           <span className="px-2 py-1 rounded-lg text-[11px] font-black bg-brand text-white">MOCK</span>
           <span className="font-extrabold text-sm truncate" title={EXAM_SUBJECTS[subject]?.name}>{subject}</span>
@@ -97,7 +97,7 @@ export default function Mock({ userId, initialState, onSubmit, onExit }) {
             </div>
           </div>
           <div key={current} className="anim-rise">
-            <h2 className="text-[19px] sm:text-xl font-extrabold leading-snug whitespace-pre-line mb-4">{q.question_text}</h2>
+            <h2 className="text-[19px] max-[360px]:text-[17px] sm:text-xl font-extrabold leading-snug whitespace-pre-line mb-4">{q.question_text}</h2>
             <div className="space-y-2.5">
               {q.choices.map((c, i) => {
                 const sel = answers[current] === c.key;

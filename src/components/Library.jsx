@@ -140,8 +140,8 @@ export function You({ user, stats, dailyGoal, onChangeGoal, dark, onToggleDark, 
 
         <Card className="divide-y divide-line overflow-hidden">
           <Toggle on={dark} onChange={onToggleDark} icon={dark ? <Moon className="w-5 h-5" /> : <Sun className="w-5 h-5" />} label="Dark mode" sub="Easier on the eyes at night" />
-          <Toggle on={sound} onChange={(v) => { setSound(v); prefs.set('sound', v); }} icon={sound ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5" />} label="Sound effects" sub="Little chimes for right and wrong" />
-          <Toggle on={haptics} onChange={(v) => { setHaptics(v); prefs.set('haptics', v); }} icon={<Vibrate className="w-5 h-5" />} label="Haptics" sub="Vibration feedback on phones" />
+          <Toggle on={sound} onChange={(v) => { setSound(v); prefs.set('sound', v); }} icon={sound ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5" />} label="Sound effects" sub="Right and wrong chimes. Silent mode mutes them on iPhone" />
+          <Toggle on={haptics} onChange={(v) => { setHaptics(v); prefs.set('haptics', v); }} icon={<Vibrate className="w-5 h-5" />} label="Haptics" sub="Vibration on Android; very limited on iPhone" />
         </Card>
 
         {pendingCount > 0 && (

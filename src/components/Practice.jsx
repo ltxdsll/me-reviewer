@@ -278,7 +278,7 @@ export default function Practice({ srs, filterData, savedMock, actions, prefill 
         )}
       </div>
 
-      <div className="sticky bottom-[84px] md:bottom-4 pt-4 mt-2 z-10 bg-gradient-to-t from-bg via-bg to-transparent">
+      <div className="sticky bottom-[calc(64px+max(0px,var(--safe-b)-20px))] md:bottom-4 pt-4 mt-2 z-10 bg-gradient-to-t from-bg via-bg to-transparent">
         <Btn size="lg" className="w-full" onClick={cta.run} disabled={cta.disabled}>
           {!cta.disabled && <Play className="w-5 h-5 fill-current" />} {cta.label}
         </Btn>
